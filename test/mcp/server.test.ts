@@ -1,0 +1,210 @@
+import { Client } from '@modelcontextprotocol/sdk/client/index.js';
+import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
+import { afterEach, describe, expect, it } from 'vitest';
+import { VoiceError } from '../../src/core/errors.js';
+import type { Listen, ListenRequest } from '../../src/core/listen.js';
+import { createMemoryLockHub } from '../../src/core/memory-lock.js';
+import type { SessionLock } from '../../src/core/ports.js';
+import type { Speak, SpeakRequest } from '../../src/core/speak.js';
+import { createVoiceServer } from '../../src/mcp/server.js';
+
+const cleanups: (() => Promise<void>)[] = [];
+
+afterEach(async () => {
+  await Promise.all(cleanups.splice(0).map((close) => close()));
+});
+
+async function connect(listen: Listen, speak: Speak, lock?: SessionLock) {
+  const server = createVoiceServer({ listen, speak, lock, lockCheckIntervalMs: 5 });
+  const client = new Client({ name: 'test-client', version: '0.0.0' });
+  const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
+  await Promise.all([server.connect(serverTransport), client.connect(clientTransport)]);
+  cleanups.push(async () => {
+    await client.close();
+    await server.close();
+  });
+  return client;
+}
+
+type ToolResult = Awaited<ReturnType<Client['callTool']>>;
+
+const textOf = (result: ToolResult) => (result.content as { type: string; text: string }[])[0]!.text;
+const jsonOf = (result: ToolResult) => JSON.parse(textOf(result)) as unknown;
+
+const okListen: Listen = async () => ({ status: 'ok', text: 'hola' });
+const okSpeak: Speak = async () => {};
+
+describe('createVoiceServer', () => {
+  it('expone las herramientas de voz con instrucciones de concisión', async () => {
+    const client = await connect(okListen, okSpeak);
+
+    const { tools } = await client.listTools();
+    expect(tools.map((tool) => tool.name).sort()).toEqual(['ask', 'end_voice', 'listen', 'speak', 'start_voice']);
+    expect(client.getInstructions()).toContain('breve');
+  });
+
+  it('listen devuelve el resultado del caso de uso como JSON y pasa maxSeconds y signal', async () => {
+    const requests: ListenRequest[] = [];
+    const client = await connect(async (request) => {
+      requests.push(request ?? {});
+      return { status: 'exit', text: 'adiós' };
+    }, okSpeak);
+
+    const result = await client.callTool({ name: 'listen', arguments: { maxSeconds: 30 } });
+
+    expect(result.isError).toBeFalsy();
+    expect(jsonOf(result)).toEqual({ status: 'exit', text: 'adiós' });
+    expect(requests[0]!.maxSeconds).toBe(30);
+    expect(requests[0]!.signal).toBeInstanceOf(AbortSignal);
+  });
+
+  it('speak llama al caso de uso con el texto y devuelve {"status":"ok"}', async () => {
+    const requests: SpeakRequest[] = [];
+    const client = await connect(okListen, async (request) => {
+      requests.push(request);
+    });
+
+    const result = await client.callTool({ name: 'speak', arguments: { text: 'Listo.' } });
+
+    expect(jsonOf(result)).toEqual({ status: 'ok' });
+    expect(requests[0]!.text).toBe('Listo.');
+  });
+
+  it('speak deja la escucha armada salvo con listenAfter: false', async () => {
+    const armed: string[] = [];
+    const listen: Listen = Object.assign(async () => ({ status: 'ok' as const, text: 'hola' }), {
+      arm: () => {
+        armed.push('arm');
+      },
+      disarm: () => {},
+    });
+    const client = await connect(listen, okSpeak);
+
+    await client.callTool({ name: 'speak', arguments: { text: 'Hola.' } });
+    await client.callTool({ name: 'speak', arguments: { text: 'Hasta luego.', listenAfter: false } });
+
+    expect(armed).toEqual(['arm']);
+  });
+
+  it('ask lee la pregunta con speak, escucha con listen y devuelve la elección como JSON', async () => {
+    const spoken: string[] = [];
+    const client = await connect(
+      async () => ({ status: 'ok', text: 'la de ElevenLabs' }),
+      async ({ text }) => {
+        spoken.push(text);
+      },
+    );
+
+    const result = await client.callTool({
+      name: 'ask',
+      arguments: {
+        question: '¿Qué motor usamos?',
+        options: [{ label: 'Whisper local', description: 'gratis' }, { label: 'ElevenLabs' }],
+        recommended: 1,
+      },
+    });
+
+    expect(result.isError).toBeFalsy();
+    expect(jsonOf(result)).toEqual({ status: 'selected', option: 2, label: 'ElevenLabs', text: 'la de ElevenLabs' });
+    expect(spoken).toEqual([
+      '¿Qué motor usamos? Uno, Whisper local: gratis. Dos, ElevenLabs. Te recomiendo la opción uno.',
+    ]);
+  });
+
+  it('ask rechaza preguntas con una sola opción', async () => {
+    const client = await connect(okListen, okSpeak);
+
+    const outcome = await client
+      .callTool({ name: 'ask', arguments: { question: '¿Sí?', options: [{ label: 'Sí' }] } })
+      .then((result) => result.isError === true)
+      .catch(() => true);
+
+    expect(outcome).toBe(true);
+  });
+
+  it('convierte un VoiceError en un resultado isError con su código', async () => {
+    const client = await connect(async () => {
+      throw new VoiceError('MODEL_MISSING', 'Descarga el modelo');
+    }, okSpeak);
+
+    const result = await client.callTool({ name: 'listen', arguments: {} });
+
+    expect(result.isError).toBe(true);
+    expect(textOf(result)).toBe('[MODEL_MISSING] Descarga el modelo');
+  });
+
+  it('marca como UNEXPECTED los errores que no son VoiceError', async () => {
+    const client = await connect(okListen, async () => {
+      throw new Error('boom');
+    });
+
+    const result = await client.callTool({ name: 'speak', arguments: { text: 'hola' } });
+
+    expect(result.isError).toBe(true);
+    expect(textOf(result)).toBe('[UNEXPECTED] boom');
+  });
+
+  it('rechaza textos demasiado largos para speak', async () => {
+    let called = false;
+    const client = await connect(okListen, async () => {
+      called = true;
+    });
+
+    const outcome = await client
+      .callTool({ name: 'speak', arguments: { text: 'a'.repeat(801) } })
+      .then((result) => result.isError === true)
+      .catch(() => true);
+
+    expect(outcome).toBe(true);
+    expect(called).toBe(false);
+  });
+
+  describe('varios chats', () => {
+    it('solo uno tiene la voz; el otro puede quitársela y el primero queda en pausa', async () => {
+      const hub = createMemoryLockHub();
+      const chatA = await connect(okListen, okSpeak, hub.lockFor('Proyecto A'));
+      const chatB = await connect(okListen, okSpeak, hub.lockFor('Proyecto B'));
+
+      expect(jsonOf(await chatA.callTool({ name: 'start_voice', arguments: {} }))).toEqual({ status: 'started' });
+      expect(jsonOf(await chatB.callTool({ name: 'start_voice', arguments: {} }))).toEqual({
+        status: 'busy',
+        owner: { label: 'Proyecto A', activeForMinutes: 0 },
+      });
+      expect(jsonOf(await chatB.callTool({ name: 'start_voice', arguments: { takeover: true } }))).toEqual({
+        status: 'started',
+        tookOverFrom: { label: 'Proyecto A', activeForMinutes: 0 },
+      });
+      expect(jsonOf(await chatA.callTool({ name: 'listen', arguments: {} }))).toEqual({
+        status: 'paused',
+        by: { label: 'Proyecto B', activeForMinutes: 0 },
+      });
+    });
+
+    it('corta la escucha en curso del chat que pierde la voz', async () => {
+      const hub = createMemoryLockHub();
+      const waitForAbort: Listen = ({ signal } = {}) =>
+        new Promise((_, reject) => {
+          signal?.addEventListener('abort', () => reject(new VoiceError('ABORTED', 'cancelado')), { once: true });
+        });
+      const chatA = await connect(waitForAbort, okSpeak, hub.lockFor('Proyecto A'));
+      const chatB = await connect(okListen, okSpeak, hub.lockFor('Proyecto B'));
+      await chatA.callTool({ name: 'start_voice', arguments: {} });
+
+      const listening = chatA.callTool({ name: 'listen', arguments: {} });
+      await new Promise((resolve) => setTimeout(resolve, 30));
+      await chatB.callTool({ name: 'start_voice', arguments: { takeover: true } });
+
+      expect(jsonOf(await listening)).toMatchObject({ status: 'paused', by: { label: 'Proyecto B' } });
+    });
+
+    it('end_voice libera la voz para el otro chat', async () => {
+      const hub = createMemoryLockHub();
+      const chatA = await connect(okListen, okSpeak, hub.lockFor('Proyecto A'));
+      const chatB = await connect(okListen, okSpeak, hub.lockFor('Proyecto B'));
+      await chatA.callTool({ name: 'start_voice', arguments: {} });
+
+      expect(jsonOf(await chatA.callTool({ name: 'end_voice', arguments: {} }))).toEqual({ status: 'ended' });
+      expect(jsonOf(await chatB.callTool({ name: 'start_voice', arguments: {} }))).toEqual({ status: 'started' });
+    });
+  });
+});

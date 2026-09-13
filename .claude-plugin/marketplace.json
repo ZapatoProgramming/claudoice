@@ -1,0 +1,14 @@
+{
+  "name": "claudoice-local",
+  "description": "Marketplace local para instalar Claudoice desde este repositorio.",
+  "owner": {
+    "name": "Claudoice"
+  },
+  "plugins": [
+    {
+      "name": "claudoice",
+      "source": "./",
+      "description": "Conversa por voz con Claude Code: Whisper local + ElevenLabs, proveedores intercambiables."
+    }
+  ]
+}

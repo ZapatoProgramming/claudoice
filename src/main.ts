@@ -1,0 +1,77 @@
+#!/usr/bin/env node
+import { basename } from 'node:path';
+import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
+import { afplayCue, afplayPlayer } from './adapters/audio/afplay-player.js';
+import { ffmpegMic } from './adapters/audio/ffmpeg-mic.js';
+import { builtinProviders } from './adapters/builtin.js';
+import { fileSessionLock } from './adapters/lock/file-lock.js';
+import { createRegistry, readEnv, unavailablePort, type PortsByKind, type ProviderKind } from './adapters/registry.js';
+import { fileChildRegistry } from './adapters/shared/child-registry.js';
+import { loadDotEnv, parseAppConfig } from './config.js';
+import { VoiceError, messageOf } from './core/errors.js';
+import { createListen } from './core/listen.js';
+import { createSpeak } from './core/speak.js';
+import { createVoiceServer } from './mcp/server.js';
+
+/** Composition root: el único módulo que conoce a la vez adaptadores concretos, núcleo y MCP. */
+async function main(): Promise<void> {
+  loadDotEnv();
+  const config = parseAppConfig(process.env);
+  const registry = createRegistry(builtinProviders);
+
+  const resolve = <K extends ProviderKind>(kind: K, id: string): PortsByKind[K] => {
+    try {
+      return registry.resolve(kind, id, process.env);
+    } catch (error) {
+      const voiceError =
+        error instanceof VoiceError ? error : new VoiceError('CONFIG_INVALID', messageOf(error), { cause: error });
+      log(voiceError.message);
+      // El servidor arranca igualmente: el error llegará como resultado de la tool.
+      return unavailablePort(kind, id, voiceError);
+    }
+  };
+
+  // Un proceso por chat: la reserva en archivo coordina qué chat tiene la voz.
+  const lock = fileSessionLock({ label: basename(readEnv(process.env, 'CLAUDE_PROJECT_DIR') ?? process.cwd()) });
+  process.on('exit', () => lock.releaseSync());
+  for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP'] as const) process.once(signal, () => process.exit(0));
+  process.stdin.once('end', () => process.exit(0));
+
+  // Un chat que murió de golpe pudo dejar whisper-server con el modelo en memoria: se libera ya, sin esperar a la voz.
+  fileChildRegistry()
+    .reapOrphans()
+    .then((count) => {
+      if (count > 0) log(`liberados ${count} procesos huérfanos`);
+    })
+    .catch(() => {});
+
+  const stt = resolve('stt', config.stt);
+  const tts = resolve('tts', config.tts);
+
+  const server = createVoiceServer({
+    lock,
+    listen: createListen({
+      source: ffmpegMic({ device: config.micDevice }),
+      stt,
+      cue: config.cueSound ? afplayCue(config.cueSound) : undefined,
+      language: config.language,
+      endpointer: { silenceMs: config.silenceMs },
+    }),
+    speak: createSpeak({ tts, player: afplayPlayer() }),
+    // Lo costoso de los proveedores (el modelo de Whisper) vive mientras este chat tiene la voz
+    // y un margen después por si se retoma; otro chat que tome la voz lo libera al momento.
+    resources: [stt, tts],
+    releaseDelayMs: config.keepWarmMs,
+  });
+
+  await server.connect(new StdioServerTransport());
+  log(`listo (STT: ${config.stt}, TTS: ${config.tts})`);
+}
+
+// stdout pertenece al protocolo MCP: todo log va a stderr.
+const log = (message: string) => console.error(`[claudoice] ${message}`);
+
+main().catch((error: unknown) => {
+  log(messageOf(error));
+  process.exit(1);
+});

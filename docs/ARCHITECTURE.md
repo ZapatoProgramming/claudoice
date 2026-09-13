@@ -1,0 +1,222 @@
+# Arquitectura
+
+Claudoice sigue **puertos y adaptadores** (arquitectura hexagonal). El objetivo: que cambiar el STT, el TTS, el micrófono o el reproductor sea escribir un archivo, sin tocar la lógica de conversación.
+
+## Capas
+
+```
+                ┌──────────────────────────────┐
+  Claude Code ─►│ mcp/        (entrada)        │
+                └──────────────┬───────────────┘
+                               ▼
+                ┌──────────────────────────────┐
+                │ core/       (lógica pura)    │
+                │  listen · speak · endpointer │
+                │  transcript-policy · ports   │
+                └──────────────▲───────────────┘
+                               │ implementan los puertos
+                ┌──────────────┴───────────────┐
+                │ adapters/   (salida)         │
+                │  whisper-cpp · elevenlabs    │
+                │  macos-say · ffmpeg · afplay │
+                └──────────────────────────────┘
+
+  main.ts: composition root. Único módulo que conoce las tres capas.
+```
+
+**Regla de dependencias**
+
+| Capa | Puede importar | No puede importar |
+|---|---|---|
+| `core/` | solo `core/` | Node (`node:*`), librerías externas, `adapters/`, `mcp/` |
+| `adapters/` | `core/`, librerías externas, `adapters/shared` | `mcp/`, otros adaptadores |
+| `mcp/` | `core/`, SDK de MCP | `adapters/` |
+| `main.ts` | todo | — |
+
+Consecuencia: el núcleo se prueba con fakes en memoria y cualquier proveedor nuevo hereda el VAD, la política de transcripción, la gestión de errores y la cancelación.
+
+## Puertos (`src/core/ports.ts`)
+
+| Puerto | Responsabilidad | Implementaciones |
+|---|---|---|
+| `SpeechToText` | WAV PCM16 mono 16 kHz → texto crudo | `whisper-cpp` |
+| `TextToSpeech` | texto → `AudioClip` | `elevenlabs`, `macos-say` |
+| `AudioSource` | micrófono → trozos PCM16 | `ffmpegMic` |
+| `AudioPlayer` | reproduce un `AudioClip` hasta el final | `afplayPlayer` |
+| `Cue` | señal de micrófono abierto | `afplayCue` |
+| `SessionLock` | qué chat tiene la voz | `fileSessionLock`, `createMemoryLockHub` |
+
+Todos aceptan `signal: AbortSignal`: al pulsar Esc, Claude Code cancela la tool y el adaptador mata su proceso o petición.
+
+`SpeechToText` y `TextToSpeech` pueden implementar además `VoiceResource` (`warmUp` / `release`, ambos opcionales) cuando tienen algo costoso que mantener vivo, como un modelo cargado. Ver [Recursos de los proveedores](#recursos-de-los-proveedores).
+
+## Flujo de `listen`
+
+```
+source.frames() ─► cueGate ─► endpointer
+                   │           calibra ruido 300 ms → voz ≥150 ms → silencio ≥ SILENCE_MS
+                   │
+                   ├─ 300 ms de calibración: pasan tal cual
+                   ├─ cue.play(): tink con el micro ya abierto; el audio se retiene mientras suena
+                   └─ al terminar, locateCue busca el tink (inicio · duración de afinfo · 100 ms de resonancia)
+                      ├─ found  → se descarta hasta su final; el resto pasa
+                      └─ absent → no se oyó (auriculares) o seguía sonando fuerte (era voz): pasa todo
+endpointer
+   ├─ no_speech / timeout ─► {"status":"no_speech"}
+   ├─ dead_input ──────────► VoiceError MIC_UNAVAILABLE (permiso de micro)
+   └─ speech ─► encodeWav ─► stt.transcribe ─► transcriptPolicy
+                                               ├─ ok    {"status":"ok","text"}
+                                               ├─ exit  {"status":"exit","text"}
+                                               └─ alucinación/vacío → no_speech
+```
+
+**Por qué el micro se abre antes del tink**: medido en macOS, afplay sale ~0,5 s después de que acabe el sonido y ffmpeg tarda ~0,26 s en entregar el primer audio. Con el orden inverso se perdía más de un segundo de lo que el usuario decía nada más oír el tink. Si la señal no termina en 3 s, la puerta deja de retener audio.
+
+Al obtener resultado, `listen` deja de leer el micrófono y detiene el tink si aún suena. El micrófono sigue abierto (ver abajo).
+
+### Micrófono abierto durante la sesión (`listen.open` / `listen.close`)
+
+Antes de cada tink había que arrancar ffmpeg (~0,28 s medidos) y calibrar 150 ms. Para ahorrarlo, el micrófono queda abierto toda la sesión:
+
+```
+sin lector ────► el audio se descarta; solo se conservan los últimos 150 ms
+arm / listen ──► esos 150 ms entran primero: calibran endpointer y puerta, y el tink suena al momento
+                 (micro recién abierto → no hay tramo reciente: se calibra en vivo, como antes)
+```
+
+- **Se abre** en `start_voice` y al empezar `speak` o `ask`, siempre con la voz ya reservada.
+- **Se cierra** en `end_voice`, al encontrar la voz ocupada o perderla durante una operación, si `listen` descubre que otro chat la usó entretanto, al cancelar una escucha y tras 60 s sin ninguna escucha en curso.
+- **La voz de Claude no entra**: mientras suena no hay lector, así que se descarta. Cuando `speak` arma, el tramo reciente es posterior a la voz: afplay sale 0,2–0,4 s después del final del audio y `speak` espera 100 ms más.
+
+### Escucha armada (`listen.arm` / `listen.disarm`)
+
+Entre que `speak` termina y el modelo llama a `listen` pasan varios segundos: el modelo tiene que generar su turno. Si el micrófono esperara a esa llamada, el usuario oiría el tink tarde. Por eso la sesión arma la escucha al terminar `speak`:
+
+```
+speak ─► disarm ─► open ─► tts + player ─► 100 ms ─► arm      (salvo listenAfter: false)
+arm ────► tink ya (micro abierto y calibrado); lo que llega (sin el tink) se retiene en memoria
+listen ─► ¿la voz sigue siendo de este chat? no → close
+          └─ toma lo armado (o empieza a grabar) ─► endpointer: primero lo retenido, luego lo que llega
+```
+
+- **El límite de `listen` cuenta desde la llamada**: `maxMs` = audio retenido + `maxSeconds`, porque lo retenido se analiza al momento.
+- **Caducidad**: si en 60 s no llega `listen`, lo retenido se descarta y el micrófono se cierra.
+- **Se desarma** (se descarta lo armado, el micrófono sigue abierto) al empezar `speak` o `ask`, que grabarían la voz de Claude.
+- `listenAfter: false` en `speak` evita el tink cuando no se espera respuesta (despedida, aviso de progreso).
+
+## Flujo de `speak`
+
+`tts.synthesize` → `player.play` (**espera al final del audio**) → pausa de 100 ms → la sesión arma la escucha. La pausa evita que la calibración del micrófono capte la cola de la voz de Claude.
+
+## Flujo de `ask`
+
+`ask` no añade puertos: compone los casos de uso `speak` y `listen`, así que funciona con cualquier STT/TTS.
+
+```
+formatChoicePrompt ─► speak   "¿…? Uno, X: … Dos, Y: … Te recomiendo la opción uno."
+listen ─► matchChoice          por número/ordinal ("la dos", "la última") o por nombre ("la de ElevenLabs")
+          ├─ selected ────────► {"status":"selected","option","label","text"}
+          ├─ repeat (≤2) ─────► vuelve a speak
+          ├─ no_speech (≤1) ──► vuelve a listen, después {"status":"no_answer"}
+          ├─ exit ────────────► {"status":"exit"}  (salvo que "Termina" sea una opción)
+          └─ unclear ─────────► {"status":"unclear","text"}  → Claude interpreta o confirma
+```
+
+`matchChoice` es conservador a propósito: si la respuesta apunta a cero o a varias opciones, o expresa duda ("ninguna", "no sé", "las dos"), devuelve `unclear` y la decisión queda en manos de Claude, que entiende mejor las respuestas libres.
+
+## Un solo chat con voz (`core/voice-session.ts`)
+
+Cada chat de Claude Code arranca su propio proceso del servidor. Para que no escuchen y hablen a la vez, `createVoiceSession` envuelve `listen`, `speak` y `ask`:
+
+```
+start_voice ─► lock.acquire()          started | busy {label, activeForMinutes}
+               └─ started → resources.warmUp()   en segundo plano, sin esperar
+start_voice {takeover} ─► acquire       el otro chat pierde la reserva
+
+listen/speak/ask ─► lock.acquire()      libre → la toma · de otro → resources.release() + {"status":"paused"} sin tocar micro ni altavoz
+                   └─ durante la operación: lock.isMine() cada 300 ms
+                      └─ perdida → aborta la operación (mata ffmpeg/afplay) → resources.release() → {"status":"paused","by":…}
+end_voice ─► lock.release() → resources.release() tras CLAUDOICE_KEEP_WARM_MINUTES
+               └─ durante el margen: si otro chat toma la voz → release al momento
+                                     si este chat vuelve a usar la voz → se anula
+```
+
+`fileSessionLock` guarda `{id, pid, label, since}` en `~/.cache/claudoice/voice.lock`:
+
+- **Creación exclusiva** (`wx`): dos chats no pueden reservarla a la vez.
+- **Takeover atómico**: escritura temporal + `rename`.
+- **Caducidad por PID**: si el proceso dueño ya no existe, la reserva cuenta como libre.
+- **Liberación al salir**: `main.ts` la borra en `exit`, `SIGINT`, `SIGTERM`, `SIGHUP` y al cerrarse stdin.
+
+Si dos procesos compiten a la vez por una reserva caducada y ambos creen haberla ganado, el perdedor lo detecta en su siguiente comprobación de `isMine()` y queda en pausa.
+
+## Recursos de los proveedores
+
+`main.ts` pasa el STT y el TTS como `resources` a `createVoiceServer`. La sesión de voz llama a `warmUp` al empezar (`start_voice`) y a `release` al descubrir que otro chat tiene la voz o, tras `CLAUDOICE_KEEP_WARM_MINUTES` (5 por defecto), al terminar (`end_voice`): así volver a lanzar `/claudoice:converse` poco después no recarga el modelo. Un proveedor sin nada que mantener vivo simplemente no implementa esos métodos.
+
+`warmUp` no bloquea `start_voice`: el recurso termina de prepararse mientras Claude saluda. Si falla, el error se ignora ahí y reaparece, con su mensaje, en la primera frase. Por eso `transcribe` y `synthesize` deben funcionar aunque nadie haya llamado a `warmUp`.
+
+### Whisper residente (`adapters/stt/whisper-cpp.ts`)
+
+Cargar `ggml-large-v3-turbo` tarda segundos. Con `whisper-cli` ese coste se pagaba en cada frase; ahora se paga una vez por conversación:
+
+```
+warmUp / primera frase ─► ¿existe el modelo? ─► whisper-server -m … --host 127.0.0.1 --port <libre>
+                                                 └─ sondea GET /health (503 cargando → 200 listo)
+transcribe ─► POST /inference  multipart: file (WAV), language, prompt, response_format=json, no_timestamps
+release ───► SIGTERM (SIGKILL a los 3 s)
+```
+
+- **Un servidor por proceso MCP** (es decir, por chat), y solo mientras ese chat tiene la voz (más el margen tras `end_voice`).
+- **Cancelar una frase no detiene el servidor**: solo deja de esperar; el modelo sigue cargado para la siguiente.
+- **Timeout de inferencia (60 s)**: si una frase no responde, el servidor se da por colgado, se detiene y la siguiente frase lanza uno nuevo.
+- **Si el proceso muere**, la siguiente frase lo relanza. Si no llega a arrancar, el error se devuelve y el siguiente uso lo reintenta.
+- **Sin huérfanos**: el adaptador mata `whisper-server` en el `exit` del servidor MCP (que `main.ts` provoca también con `SIGINT`, `SIGTERM`, `SIGHUP` y al cerrarse stdin). Para lo que eso no cubre (un `SIGKILL` al proceso MCP), cada `whisper-server` se anota en `~/.cache/claudoice/children/<pid>.json` con el PID de su dueño y una firma de su línea de comando (`whisper-server`, `--port N`). Al arrancar cualquier servidor MCP, y antes de lanzar otro modelo, se matan los registrados cuyo dueño ya no existe y cuya línea de comando coincide (así no se mata a un proceso que heredó el PID).
+- Si el usuario cancela con Esc y nunca se llama a `end_voice`, el servidor sigue cargado hasta que otro chat tome la voz o se cierre este chat.
+
+### Kokoro residente (`adapters/tts/kokoro.ts`)
+
+Kokoro es un modelo de Python (torch), así que el adaptador lanza `scripts/kokoro-server.py` con el mismo ciclo de vida que Whisper. El arranque, el sondeo de `/health`, la parada y el registro de huérfanos viven en `adapters/shared/local-server.ts` y los comparten ambos:
+
+```
+warmUp / primera frase ─► .venv/bin/python scripts/kokoro-server.py --port <libre> --lang e --voice … --speed …
+                           └─ carga modelo y voz, genera una frase de prueba y solo entonces abre el puerto
+synthesize ─► POST /synthesize  {"text": "…"}  → audio/wav PCM16 mono 24 kHz
+release ───► SIGTERM (SIGKILL a los 3 s)
+```
+
+- Mismas garantías que Whisper: cancelar no lo detiene, timeout de 60 s por frase con relanzamiento, relanzamiento si muere.
+- La firma de huérfano es `kokoro-server.py` + `--port N`, no el ejecutable: el Python de macOS puede reescribir `argv[0]`.
+
+## Registro de proveedores (`src/adapters/registry.ts`)
+
+Cada adaptador exporta una definición:
+
+```ts
+defineProvider({ kind, id, description, configSchema, fromEnv, create })
+```
+
+`main.ts` elige por `CLAUDOICE_STT` / `CLAUDOICE_TTS`, valida la configuración con zod y construye el puerto. Si falta configuración, el servidor **arranca igualmente** con un puerto que falla al usarse (`unavailablePort`): el mensaje llega a Claude como resultado de la tool en lugar de un servidor MCP caído.
+
+## Errores
+
+Todo lo que sale del núcleo es `VoiceError` con un `code`:
+
+| Código | Cuándo |
+|---|---|
+| `INVALID_INPUT` | texto vacío, formato de audio no soportado |
+| `CONFIG_INVALID` | proveedor desconocido, variable ausente o inválida, API key rechazada |
+| `MODEL_MISSING` | modelo local no descargado |
+| `MIC_UNAVAILABLE` | ffmpeg ausente, micrófono sin permiso o caído |
+| `PROVIDER_FAILED` | fallo del STT/TTS (red, cuota, proceso) |
+| `PLAYBACK_FAILED` | fallo del reproductor |
+| `ABORTED` | el usuario canceló |
+
+`mcp/server.ts` los convierte en `isError: true` con el texto `[CODIGO] mensaje`.
+
+## Decisiones
+
+- **stdout es sagrado**: el transporte MCP usa stdio. Ningún `spawn` hereda stdio y los logs van a stderr.
+- **`listen` ≤ 100 s**: Claude Code pasa a segundo plano las tools que tardan más de 2 min, lo que rompería el bucle.
+- **VAD por energía en el núcleo** en lugar del VAD de cada proveedor: el mismo comportamiento para cualquier STT, sin dependencias nativas.
+- **STT por lotes**: el puerto recibe el clip completo. Un proveedor en streaming puede implementarlo acumulando; el streaming nativo queda fuera de alcance.

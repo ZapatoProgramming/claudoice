@@ -1,0 +1,5 @@
+{
+  "name": "claudoice",
+  "version": "0.1.0",
+  "description": "Conversa por voz con Claude Code: escucha con Whisper local y responde con ElevenLabs. Proveedores STT/TTS intercambiables."
+}

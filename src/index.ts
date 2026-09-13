@@ -1,0 +1,176 @@
+/**
+ * API pública de Claudoice. Permite montar el servidor con adaptadores propios sin hacer fork:
+ *
+ *   const server = createVoiceServer({
+ *     listen: createListen({ source: ffmpegMic(), stt: miStt }),
+ *     speak: createSpeak({ tts: miTts, player: afplayPlayer() }),
+ *   });
+ */
+
+// Núcleo: puertos, tipos y casos de uso
+export { PCM_CHANNELS, PCM_SAMPLE_RATE, type AudioClip } from './core/audio.js';
+export type {
+  AcquireResult,
+  AudioPlayer,
+  AudioSource,
+  CallOptions,
+  Cue,
+  LockOwner,
+  SessionLock,
+  SpeechToText,
+  TextToSpeech,
+  TranscribeOptions,
+  VoiceResource,
+} from './core/ports.js';
+export { VoiceError, abortedError, asVoiceError, throwIfAborted, type VoiceErrorCode } from './core/errors.js';
+export {
+  DEFAULT_ENDPOINTER_OPTIONS,
+  createEndpointer,
+  frameLevelDb,
+  type EndpointResult,
+  type Endpointer,
+  type EndpointerOptions,
+} from './core/endpointer.js';
+export {
+  DEFAULT_EXIT_PHRASES,
+  DEFAULT_FILLER_WORDS,
+  DEFAULT_HALLUCINATIONS,
+  createTranscriptPolicy,
+  type TranscriptPolicy,
+  type TranscriptPolicyOptions,
+  type TranscriptVerdict,
+} from './core/transcript-policy.js';
+export { encodeWav } from './core/wav.js';
+export {
+  DEFAULT_CUE_DURATION_MS,
+  MAX_CUE_WAIT_MS,
+  createCueGate,
+  locateCue,
+  noiseFloorDb,
+  type CueGate,
+  type CueGateOptions,
+  type CueLocation,
+} from './core/cue-gate.js';
+export {
+  DEFAULT_LISTEN_SECONDS,
+  createListen,
+  type Listen,
+  type ListenOptions,
+  type ListenRequest,
+  type ListenResult,
+} from './core/listen.js';
+export { DEFAULT_SETTLE_MS, createSpeak, type Speak, type SpeakOptions, type SpeakRequest } from './core/speak.js';
+export {
+  MAX_CHOICE_OPTIONS,
+  MIN_CHOICE_OPTIONS,
+  formatChoicePrompt,
+  type ChoiceOption,
+  type ChoiceQuestion,
+} from './core/choice-prompt.js';
+export { matchChoice, type ChoiceMatch } from './core/choice-matcher.js';
+export {
+  DEFAULT_MAX_REPEATS,
+  DEFAULT_SILENT_RETRIES,
+  createAsk,
+  type Ask,
+  type AskOptions,
+  type AskRequest,
+  type AskResult,
+} from './core/ask.js';
+export { createMemoryLockHub, type MemoryLockHub } from './core/memory-lock.js';
+export {
+  DEFAULT_IDLE_CHECK_MS,
+  DEFAULT_LOCK_CHECK_MS,
+  createVoiceSession,
+  type OwnerInfo,
+  type Paused,
+  type Spoken,
+  type StartResult,
+  type VoiceSession,
+  type VoiceSessionOptions,
+} from './core/voice-session.js';
+
+// Registro de proveedores
+export {
+  createRegistry,
+  defineProvider,
+  readEnv,
+  unavailablePort,
+  type Env,
+  type PortsByKind,
+  type ProviderDefinition,
+  type ProviderKind,
+  type ProviderRegistry,
+} from './adapters/registry.js';
+export { builtinProviders } from './adapters/builtin.js';
+
+// Adaptadores incluidos
+export {
+  DEFAULT_WHISPER_MODEL,
+  DEFAULT_WHISPER_VAD_MODEL,
+  WHISPER_INFERENCE_TIMEOUT_MS,
+  WHISPER_STARTUP_TIMEOUT_MS,
+  launchWhisperServer,
+  whisperCpp,
+  whisperCppStt,
+  type LaunchWhisperServer,
+  type LaunchWhisperServerDeps,
+  type WhisperCppConfig,
+  type WhisperServer,
+} from './adapters/stt/whisper-cpp.js';
+export {
+  elevenLabs,
+  elevenLabsTts,
+  type ElevenLabsConfig,
+  type ElevenLabsSpeechClient,
+} from './adapters/tts/elevenlabs.js';
+export { macosSay, macosSayTts, type MacosSayConfig } from './adapters/tts/macos-say.js';
+export {
+  DEFAULT_KOKORO_PYTHON,
+  KOKORO_SERVER_SCRIPT,
+  KOKORO_STARTUP_TIMEOUT_MS,
+  KOKORO_SYNTHESIS_TIMEOUT_MS,
+  kokoro,
+  kokoroTts,
+  launchKokoroServer,
+  type KokoroConfig,
+  type KokoroDeps,
+  type LaunchKokoroServer,
+} from './adapters/tts/kokoro.js';
+export { DEFAULT_MIC_DEVICE, ffmpegMic, type FfmpegMicConfig } from './adapters/audio/ffmpeg-mic.js';
+export { MACOS_TINK, afplayCue, afplayPlayer, type AfplayConfig } from './adapters/audio/afplay-player.js';
+export {
+  DEFAULT_LOCK_PATH,
+  fileSessionLock,
+  type FileLockConfig,
+  type FileSessionLock,
+} from './adapters/lock/file-lock.js';
+
+// Utilidades para escribir adaptadores
+export {
+  DEFAULT_CHILDREN_DIR,
+  fileChildRegistry,
+  type ChildRecord,
+  type ChildRegistry,
+  type ChildRegistryDeps,
+} from './adapters/shared/child-registry.js';
+export {
+  ProcessFailedError,
+  processIsAlive,
+  runProcess,
+  type RunOptions,
+  type RunProcess,
+  type RunResult,
+} from './adapters/shared/process.js';
+export { extensionForMimeType, withTempFile } from './adapters/shared/temp-file.js';
+export {
+  LOCAL_HOST,
+  launchLocalServer,
+  untilAborted,
+  type LaunchLocalServerDeps,
+  type LocalServer,
+  type LocalServerSpec,
+} from './adapters/shared/local-server.js';
+
+// Servidor MCP
+export { SERVER_INSTRUCTIONS, createVoiceServer, type VoiceServerOptions } from './mcp/server.js';
