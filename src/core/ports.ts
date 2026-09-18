@@ -83,3 +83,12 @@ export interface SessionLock {
   owner(): Promise<LockOwner | null>;
   isMine(): Promise<boolean>;
 }
+
+/**
+ * Aviso del host: el usuario envió un mensaje escrito mientras se le escuchaba.
+ * El host entrega ese mensaje por su cuenta; el aviso solo corta la escucha para que llegue al momento.
+ */
+export interface TypedInput {
+  /** Resuelve con el siguiente mensaje enviado desde que se llama. Si se aborta `signal`, no resuelve. */
+  next(signal: AbortSignal): Promise<void>;
+}

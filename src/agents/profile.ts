@@ -31,7 +31,7 @@ export const claudeCodeAgent: AgentProfile = {
   projectDirectoryEnv: 'CLAUDE_PROJECT_DIR',
 };
 
-/** Perfil MCP: no implica que exista un plugin nativo ni aislamiento por sessionID de OpenCode. */
+/** Perfil MCP de OpenCode; el aislamiento por sessionID lo proporciona el adaptador TUI nativo. */
 export const opencodeAgent: AgentProfile = {
   id: 'opencode',
   displayName: 'OpenCode',

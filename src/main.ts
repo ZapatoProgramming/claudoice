@@ -6,6 +6,7 @@ import { builtinProviders } from './adapters/builtin.js';
 import { fileSessionLock } from './adapters/lock/file-lock.js';
 import { createRegistry, unavailablePort, type PortsByKind, type ProviderKind } from './adapters/registry.js';
 import { fileChildRegistry } from './adapters/shared/child-registry.js';
+import { queuedInput } from './agents/claude-code/queued-input.js';
 import { resolveAgentContext } from './agents/context.js';
 import { loadDotEnv, parseAppConfig } from './config.js';
 import { createAsk } from './core/ask.js';
@@ -72,7 +73,11 @@ async function main(): Promise<void> {
     // el micrófono: con CLAUDOICE_KEEP_WARM_MINUTES=0 se recargaría entre una frase y la siguiente.
     idleReleaseMs: Math.max(config.keepWarmMs, DEFAULT_IDLE_TIMEOUT_MS),
   });
-  const server = createVoiceMcpServer(session, { agent: agent.profile });
+  const server = createVoiceMcpServer(session, {
+    agent: agent.profile,
+    // Solo Claude Code tiene un hook que pasa el transcript; otros hosts avisan de lo escrito por su cuenta.
+    typedInput: agent.profile.id === 'claude-code' ? queuedInput : undefined,
+  });
 
   await server.connect(new StdioServerTransport());
   log(`listo (agente: ${agent.profile.id}, STT: ${config.stt}, TTS: ${config.tts})`);

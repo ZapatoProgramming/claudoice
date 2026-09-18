@@ -1,6 +1,7 @@
 import type { Ask, AskRequest, AskResult } from './ask.js';
+import { throwIfAborted } from './errors.js';
 import type { Listen, ListenRequest, ListenResult } from './listen.js';
-import type { LockOwner, SessionLock, VoiceResource } from './ports.js';
+import type { LockOwner, SessionLock, TypedInput, VoiceResource } from './ports.js';
 import type { Speak, SpeakRequest } from './speak.js';
 
 export const DEFAULT_LOCK_CHECK_MS = 300;
@@ -25,6 +26,23 @@ export interface Spoken {
   readonly status: 'ok';
 }
 
+export type InputMode = 'voice' | 'text';
+
+/** El usuario está escribiendo: no es pérdida de la reserva ni fin del modo conversación. */
+export interface InputPaused {
+  readonly status: 'input_paused';
+}
+
+/** El usuario envió un mensaje escrito durante la escucha: el host lo entrega aparte, como si lo hubiera dicho. */
+export interface Typed {
+  readonly status: 'typed';
+}
+
+/** Lo que escribe el usuario corta la escucha en curso en lugar de esperar a que termine. */
+export interface TypedInputRequest {
+  readonly typedInput?: TypedInput;
+}
+
 export interface SessionSpeakRequest extends SpeakRequest {
   /**
    * Al terminar de hablar, abre el micrófono y hace sonar la señal sin esperar a `listen` (por defecto, sí).
@@ -36,9 +54,10 @@ export interface SessionSpeakRequest extends SpeakRequest {
 export interface VoiceSession {
   start(options?: { readonly takeover?: boolean }): Promise<StartResult>;
   end(): Promise<void>;
-  listen(request?: ListenRequest): Promise<ListenResult | Paused>;
+  setInputMode(mode: InputMode): Promise<void>;
+  listen(request?: ListenRequest & TypedInputRequest): Promise<ListenResult | Paused | InputPaused | Typed>;
   speak(request: SessionSpeakRequest): Promise<Spoken | Paused>;
-  ask(request: AskRequest): Promise<AskResult | Paused>;
+  ask(request: AskRequest & TypedInputRequest): Promise<AskResult | Paused | InputPaused | Typed>;
 }
 
 export interface VoiceSessionOptions {
@@ -78,6 +97,74 @@ export function createVoiceSession(options: VoiceSessionOptions): VoiceSession {
   const now = options.now ?? Date.now;
   const { lock } = options;
   const resources = options.resources ?? [];
+  let inputMode: InputMode = 'voice';
+  let inputRevision = 0;
+  let closingInput: Promise<void> = Promise.resolve();
+  const captures = new Set<AbortController>();
+
+  const setInputMode = async (mode: InputMode) => {
+    inputMode = mode;
+    if (mode === 'text') {
+      inputRevision++;
+      for (const capture of captures) capture.abort();
+      // close descarta también audio armado y detiene la señal sonora.
+      const previous = closingInput;
+      const closing = options.listen.close?.() ?? Promise.resolve();
+      closingInput = Promise.all([previous, closing]).then(() => {});
+    }
+    await closingInput;
+  };
+
+  async function capture<T>(signal: AbortSignal | undefined, run: (signal: AbortSignal) => Promise<T>): Promise<T | InputPaused> {
+    const revision = inputRevision;
+    const controller = new AbortController();
+    captures.add(controller);
+    const combined = signal ? AbortSignal.any([signal, controller.signal]) : controller.signal;
+    try {
+      await closingInput;
+      if (inputMode === 'text' || revision !== inputRevision) return { status: 'input_paused' };
+      throwIfAborted(combined);
+      const result = await run(combined);
+      // Incluso un STT que no atienda la cancelación no puede entregar audio anterior al borrador.
+      return revision === inputRevision ? result : { status: 'input_paused' };
+    } catch (error) {
+      if (revision !== inputRevision) return { status: 'input_paused' };
+      throw error;
+    } finally {
+      captures.delete(controller);
+    }
+  }
+
+  /** Si el host avisa de un mensaje escrito, la captura se cancela y lo que se oyera deja de valer. */
+  async function interruptible<T>(
+    typedInput: TypedInput | undefined,
+    signal: AbortSignal | undefined,
+    run: (signal: AbortSignal | undefined) => Promise<T>,
+  ): Promise<T | Typed> {
+    if (!typedInput) return run(signal);
+    const controller = new AbortController();
+    const combined = signal ? AbortSignal.any([signal, controller.signal]) : controller.signal;
+    let typed = false;
+    typedInput.next(controller.signal).then(
+      () => {
+        if (controller.signal.aborted) return;
+        typed = true;
+        controller.abort();
+      },
+      () => {
+        // Si el host no puede vigilar lo que se escribe, la escucha sigue como siempre.
+      },
+    );
+    try {
+      const result = await run(combined);
+      return typed ? { status: 'typed' } : result;
+    } catch (error) {
+      if (typed) return { status: 'typed' };
+      throw error;
+    } finally {
+      controller.abort();
+    }
+  }
 
   let cancelDeferredRelease: (() => void) | undefined;
   /** Anula una liberación diferida pendiente: los recursos se van a volver a usar. */
@@ -218,7 +305,7 @@ export function createVoiceSession(options: VoiceSessionOptions): VoiceSession {
       warmUpResources();
       releaseWhenIdle();
       // El micrófono queda abierto toda la sesión: así la señal suena en cuanto Claude termina de hablar.
-      options.listen.open?.();
+      if (inputMode === 'voice') options.listen.open?.();
       return result.previous ? { status: 'started', tookOverFrom: info(result.previous) } : { status: 'started' };
     },
 
@@ -228,32 +315,38 @@ export function createVoiceSession(options: VoiceSessionOptions): VoiceSession {
       await releaseResourcesLater();
     },
 
-    listen: async (request = {}) => {
+    setInputMode,
+
+    listen: ({ typedInput, ...request } = {}) => interruptible(typedInput, request.signal, (signal) => capture(signal, async (signal) => {
       // Lo que oyó el micrófono no vale si entretanto otro chat usó la voz: sería su conversación.
       const mine = await lock.isMine().catch(() => true);
       if (!mine) await options.listen.close?.();
-      return exclusive(request.signal, (signal) => options.listen({ ...request, signal }));
-    },
+      return exclusive(signal, (signal) => {
+        throwIfAborted(signal);
+        return options.listen({ ...request, signal });
+      });
+    })),
 
     speak: async ({ listenAfter = true, ...request }) => {
       // Lo armado grabaría la propia voz de Claude. El micrófono sigue abierto, descartando lo que oye.
       options.listen.disarm?.();
       const result = await exclusive(request.signal, async (signal): Promise<Spoken> => {
-        options.listen.open?.();
+        if (inputMode === 'voice') options.listen.open?.();
         await options.speak({ ...request, signal });
         return { status: 'ok' };
       });
       // El usuario oye la señal en cuanto Claude calla, sin esperar a que el modelo pida `listen`.
-      if (result.status === 'ok' && listenAfter) options.listen.arm?.();
+      if (result.status === 'ok' && listenAfter && inputMode === 'voice') options.listen.arm?.();
       return result;
     },
 
-    ask: (request) => {
+    ask: ({ typedInput, ...request }) => interruptible(typedInput, request.signal, (signal) => capture(signal, (signal) => {
       options.listen.disarm?.();
-      return exclusive(request.signal, (signal) => {
+      return exclusive(signal, (signal) => {
+        throwIfAborted(signal);
         options.listen.open?.();
         return options.ask({ ...request, signal });
       });
-    },
+    })),
   };
 }

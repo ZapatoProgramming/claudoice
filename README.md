@@ -16,6 +16,12 @@ Cuando Claude necesita que decidas algo, te lee la pregunta con opciones numerad
 
 STT y TTS son intercambiables: ver [docs/ADAPTERS.md](docs/ADAPTERS.md).
 
+## Compatibilidad con otros agentes
+
+El motor de voz y el servidor MCP son reutilizables. La integración instalada sigue siendo la de **Claude Code**; hay perfiles de presentación para **OpenCode** y **MCP genérico**, y el flujo de conversación se publica también como prompt MCP `converse`. OpenCode cuenta además con un plugin TUI nativo que aísla la voz por `sessionID` y pausa el micrófono mientras escribe.
+
+Estado y puntos de extensión: [docs/AGENT_INTEGRATIONS.md](docs/AGENT_INTEGRATIONS.md).
+
 ## Requisitos
 
 - macOS (usa `avfoundation` para el micrófono y `afplay` para el audio)
@@ -34,7 +40,7 @@ npm run download-model        # ggml-large-v3-turbo (1,6 GB) y Silero VAD en ~/.
 cp .env.example .env          # y pon tu ELEVENLABS_API_KEY
 ```
 
-### Cargar el plugin
+### Claude Code: cargar el plugin
 
 Para desarrollo (usa el código de esta carpeta directamente):
 
@@ -51,7 +57,7 @@ claude plugin install claudoice@claudoice-local
 
 Claude Code copia el plugin a `~/.claude/plugins/cache`: compila (`npm run build`) **antes** de instalar y reinstala tras cada cambio. El `.env` se lee desde la carpeta del plugin instalado; también puedes definir las variables en tu shell.
 
-### Permisos
+### Claude Code: permisos
 
 El comando concede sus herramientas de voz durante la conversación. Si aun así Claude Code te pide permiso en cada vuelta, añade a `~/.claude/settings.json`:
 
@@ -73,10 +79,48 @@ La primera vez, macOS pedirá permiso de micrófono para tu app de terminal.
 
 > Si durante la conversación Claude usa herramientas que requieren aprobación (editar archivos, Bash…), la voz se pausa hasta que las apruebes con el teclado.
 
+### OpenCode: conectar por MCP
+
+Después de completar la instalación y compilar Claudoice, registra el servidor desde el proyecto donde vas a usarlo:
+
+```sh
+opencode mcp add claudoice \
+  --env CLAUDOICE_AGENT=opencode \
+  -- node /ruta/a/Claudoice/dist/main.js
+```
+
+Sustituye `/ruta/a/Claudoice` por la carpeta de esta instalación. Si `node` no está en el `PATH` de OpenCode, usa también la ruta absoluta de su ejecutable. El comando guarda la entrada en la configuración del proyecto; comprueba la conexión con `opencode mcp list`.
+
+Configura STT/TTS en el `.env` de esa carpeta, o mediante las variables de entorno del servidor. El `.env` no se busca en el proyecto desde el que abres OpenCode. Las variables ya definidas tienen prioridad.
+
+Para una escucha de hasta 100 segundos y preguntas con varios intentos, aumenta el `timeout` del servidor a `900000` milisegundos en `opencode.json`. Si no quieres aprobar las herramientas de voz en cada vuelta, permite también `claudoice_start_voice`, `claudoice_end_voice`, `claudoice_listen`, `claudoice_speak` y `claudoice_ask` en la sección `permission`.
+
+Cierra y vuelve a abrir OpenCode después de registrar el servidor o recompilar Claudoice. En el chat escribe **`/claudoice:converse`**. OpenCode publica el prompt MCP `converse` con el nombre del servidor como prefijo.
+
+`timeout` está en milisegundos; los permisos del resto de herramientas siguen la configuración del proyecto.
+
+### OpenCode: plugin TUI nativo
+
+El plugin nativo integra la voz con el editor de OpenCode: cada conversación tiene su propio proceso de voz, la transcripción se envía como un mensaje normal y la respuesta del asistente se lee al terminar. Mientras el cuadro de entrada contiene un borrador, el micrófono se cierra; al enviarlo, el plugin deja que OpenCode responda y vuelve a escuchar cuando termina.
+
+Después de `npm run build`, instala el plugin local desde el proyecto donde vas a usarlo:
+
+```sh
+opencode plugin /ruta/a/Claudoice
+```
+
+OpenCode detecta la exportación `./tui` del paquete y guarda el plugin en `.opencode/tui.json`. Sustituye `/ruta/a/Claudoice` por la carpeta de esta instalación. Si OpenCode no encuentra Node en su propio `PATH`, añade `nodeBinary` a la entrada generada. Reinicia OpenCode después de instalar o recompilar. En el chat, `/claudoice` o `/claudoice:converse` activa y desactiva el modo; `/claudoice-stop` lo termina explícitamente. El servidor MCP del apartado anterior sigue disponible para hosts que no admitan plugins TUI.
+
+### Escribir y hablar
+
+En el plugin TUI nativo, escribir en el cuadro pausa el micrófono sin liberar la reserva; el mensaje escrito conserva el comportamiento normal de OpenCode. La conexión MCP independiente no recibe los cambios del borrador, así que su flujo sigue dependiendo del prompt `converse` y de las transcripciones que muestra el asistente.
+
 ## Configuración (`.env`)
 
 | Variable | Por defecto | Qué hace |
 |---|---|---|
+| `CLAUDOICE_AGENT` | `generic` (`claude-code` en el plugin) | Perfil del host: `generic`, `claude-code` u `opencode` |
+| `CLAUDOICE_PROJECT_DIR` | directorio del host o cwd | Proyecto que aparece en la reserva de voz; tiene prioridad sobre `CLAUDE_PROJECT_DIR`, que solo se lee con el perfil `claude-code` |
 | `CLAUDOICE_STT` | `whisper-cpp` | Proveedor de voz→texto |
 | `CLAUDOICE_TTS` | `elevenlabs` | Proveedor de texto→voz (`elevenlabs`, `macos-say`, `kokoro`, `f5tts`) |
 | `CLAUDOICE_LANGUAGE` | `es` | Idioma para el STT |
@@ -120,9 +164,11 @@ La primera vez, macOS pedirá permiso de micrófono para tu app de terminal.
 ## Desarrollo
 
 ```sh
-npm run build       # compila a dist/
+npm run build       # compila a dist/ y genera el comando de Claude Code
 npm run typecheck   # tipos de src y test
 npm test            # vitest
 ```
 
 Arquitectura: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
+
+El texto de conversación se edita en `src/conversation/prompt.ts`. `commands/converse.md` se genera durante el build: contiene ese mismo flujo con los permisos y la presentación de Claude Code.

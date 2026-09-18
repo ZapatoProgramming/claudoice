@@ -7,10 +7,16 @@ import { createAsk, type Ask } from '../core/ask.js';
 import { VoiceError, messageOf } from '../core/errors.js';
 import type { Listen } from '../core/listen.js';
 import { createMemoryLockHub } from '../core/memory-lock.js';
-import type { SessionLock, VoiceResource } from '../core/ports.js';
+import type { SessionLock, TypedInput, VoiceResource } from '../core/ports.js';
 import type { Speak } from '../core/speak.js';
 import { createVoiceSession, type VoiceSession } from '../core/voice-session.js';
-import { askInputShape, listenInputShape, speakInputShape, startVoiceInputShape } from './schemas.js';
+import {
+  askInputShape,
+  listenInputShape,
+  speakInputShape,
+  startVoiceInputShape,
+  transcriptPathInputShape,
+} from './schemas.js';
 
 export const SERVER_NAME = 'claudoice';
 export const SERVER_VERSION = '0.1.0';
@@ -23,6 +29,11 @@ export interface VoiceMcpServerOptions {
   readonly instructions?: string;
   /** Presentación del host; por defecto, MCP genérico sin hooks ni comandos de Claude Code. */
   readonly agent?: AgentProfile;
+  /**
+   * Si el host anota lo que el usuario escribe en un transcript (Claude Code), `listen` y `ask` aceptan su ruta
+   * y se cortan en cuanto llega un mensaje escrito. Sin esta opción, el argumento no se publica.
+   */
+  readonly typedInput?: (transcriptPath: string) => TypedInput;
 }
 
 export interface VoiceServerOptions extends VoiceMcpServerOptions {
@@ -59,6 +70,10 @@ export function createVoiceServer(options: VoiceServerOptions): McpServer {
 /** Adaptador MCP puro: recibe una sesión ya compuesta; su identidad y ciclo de vida los decide el host. */
 export function createVoiceMcpServer(session: VoiceSession, options: VoiceMcpServerOptions = {}): McpServer {
   const agent = options.agent ?? genericAgent;
+  // El argumento es opcional: tiparlo siempre presente solo permite leerlo; sin la opción nunca llega.
+  const typedInputShape = (options.typedInput ? transcriptPathInputShape : {}) as typeof transcriptPathInputShape;
+  const typedInputFor = (transcriptPath: string | undefined) =>
+    transcriptPath && options.typedInput ? options.typedInput(transcriptPath) : undefined;
   const server = new McpServer(
     { name: options.name ?? SERVER_NAME, version: options.version ?? SERVER_VERSION },
     { instructions: options.instructions ?? createServerInstructions(agent) },
@@ -75,6 +90,22 @@ export function createVoiceMcpServer(session: VoiceSession, options: VoiceMcpSer
     },
     ({ instructions }) => ({
       messages: [{ role: 'user', content: { type: 'text', text: createConversationPrompt(agent, instructions) } }],
+    }),
+  );
+
+  server.registerTool(
+    'set_input_mode',
+    {
+      title: 'Alternar entrada por voz o texto',
+      description:
+        'Control del host: text cancela la captura, descarta el audio pendiente y cierra el micrófono, ' +
+        'pero speak sigue disponible. listen y ask devuelven input_paused mientras se escribe. ' +
+        'voice permite escuchar de nuevo. No detecta pulsaciones por sí solo ni libera la reserva de voz.',
+      inputSchema: { mode: z.enum(['voice', 'text']) },
+    },
+    ({ mode }) => toToolResult(async () => {
+      await session.setInputMode(mode);
+      return JSON.stringify({ status: 'ok', mode });
     }),
   );
 
@@ -111,11 +142,17 @@ export function createVoiceMcpServer(session: VoiceSession, options: VoiceMcpSer
       description:
         'Abre el micrófono, espera a que el usuario hable y termine (pausa de ~2 s) y devuelve JSON: ' +
         '{"status":"ok","text":"…"} con lo que dijo, {"status":"no_speech"} si nadie habló, ' +
-        '{"status":"exit","text":"…"} si pidió terminar, o {"status":"paused"} si otro chat tomó la voz.',
-      inputSchema: listenInputShape,
+        '{"status":"exit","text":"…"} si pidió terminar, {"status":"input_paused"} si el host detectó texto, ' +
+        '{"status":"typed"} si el usuario envió un mensaje escrito (te llega aparte: atiéndelo como si lo hubiera dicho), ' +
+        'o {"status":"paused"} si otro chat tomó la voz.',
+      inputSchema: { ...listenInputShape, ...typedInputShape },
     },
-    async ({ maxSeconds }, extra) =>
-      toToolResult(async () => JSON.stringify(await session.listen({ maxSeconds, signal: extra.signal }))),
+    async ({ maxSeconds, transcriptPath }, extra) =>
+      toToolResult(async () =>
+        JSON.stringify(
+          await session.listen({ maxSeconds, signal: extra.signal, typedInput: typedInputFor(transcriptPath) }),
+        ),
+      ),
   );
 
   server.registerTool(
@@ -142,14 +179,22 @@ export function createVoiceMcpServer(session: VoiceSession, options: VoiceMcpSer
         '(por número, "la primera", o por nombre). Si el usuario dice "repite", la vuelve a leer. Devuelve JSON: ' +
         '{"status":"selected","option":2,"label":"…","text":"…"}; {"status":"unclear","text":"…"} si no encaja ' +
         'con una única opción (interpreta el texto o confirma); {"status":"no_answer"}; ' +
-        '{"status":"exit","text":"…"} si pidió terminar; o {"status":"paused"} si otro chat tomó la voz. ' +
+        '{"status":"exit","text":"…"} si pidió terminar; {"status":"typed"} si respondió por escrito ' +
+        '(el mensaje te llega aparte); o {"status":"paused"} si otro chat tomó la voz. ' +
         'Úsalo en lugar de un selector de la terminal durante la conversación por voz.',
-      inputSchema: askInputShape,
+      inputSchema: { ...askInputShape, ...typedInputShape },
     },
-    async ({ question, options: choices, recommended, maxSeconds }, extra) =>
+    async ({ question, options: choices, recommended, maxSeconds, transcriptPath }, extra) =>
       toToolResult(async () =>
         JSON.stringify(
-          await session.ask({ question, options: choices, recommended, maxSeconds, signal: extra.signal }),
+          await session.ask({
+            question,
+            options: choices,
+            recommended,
+            maxSeconds,
+            signal: extra.signal,
+            typedInput: typedInputFor(transcriptPath),
+          }),
         ),
       ),
   );

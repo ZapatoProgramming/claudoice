@@ -17,6 +17,15 @@ export const listenInputShape = {
     .describe(`Segundos máximos de escucha (por defecto ${DEFAULT_LISTEN_SECONDS}). Si nadie habla, devuelve no_speech.`),
 };
 
+/** Solo se publica si el host sabe avisar de lo que escribe el usuario; lo rellena su hook, nunca el modelo. */
+export const transcriptPathInputShape = {
+  transcriptPath: z
+    .string()
+    .min(1)
+    .optional()
+    .describe('Lo añade el host automáticamente. No lo pases.'),
+};
+
 export const speakInputShape = {
   text: z
     .string()

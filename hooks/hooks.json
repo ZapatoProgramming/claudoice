@@ -1,12 +1,23 @@
 {
   "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "mcp__plugin_claudoice_claudoice__(listen|ask)",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node \"${CLAUDE_PLUGIN_ROOT}/dist/agents/claude-code/pre-tool-main.js\""
+          }
+        ]
+      }
+    ],
     "PostToolUse": [
       {
         "matcher": "mcp__plugin_claudoice_claudoice__(listen|ask)",
         "hooks": [
           {
             "type": "command",
-            "command": "node \"${CLAUDE_PLUGIN_ROOT}/dist/hooks/echo-main.js\""
+            "command": "node \"${CLAUDE_PLUGIN_ROOT}/dist/agents/claude-code/echo-main.js\""
           }
         ]
       }

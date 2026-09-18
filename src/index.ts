@@ -20,6 +20,7 @@ export type {
   SpeechToText,
   TextToSpeech,
   TranscribeOptions,
+  TypedInput,
   VoiceResource,
 } from './core/ports.js';
 export { VoiceError, abortedError, asVoiceError, throwIfAborted, type VoiceErrorCode } from './core/errors.js';
@@ -61,6 +62,13 @@ export {
 } from './core/listen.js';
 export { DEFAULT_SETTLE_MS, createSpeak, type Speak, type SpeakOptions, type SpeakRequest } from './core/speak.js';
 export {
+  createNativeConversation,
+  type NativeConversation,
+  type NativeConversationOptions,
+  type NativeInputState,
+  type NativeVoice,
+} from './core/native-conversation.js';
+export {
   MAX_CHOICE_OPTIONS,
   MIN_CHOICE_OPTIONS,
   formatChoicePrompt,
@@ -83,9 +91,12 @@ export {
   DEFAULT_LOCK_CHECK_MS,
   createVoiceSession,
   type OwnerInfo,
+  type InputMode,
+  type InputPaused,
   type Paused,
   type Spoken,
   type StartResult,
+  type Typed,
   type VoiceSession,
   type VoiceSessionOptions,
 } from './core/voice-session.js';

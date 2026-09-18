@@ -1,12 +1,15 @@
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
-import { afterEach, describe, expect, it } from 'vitest';
+import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { claudeCodeAgent, opencodeAgent } from '../../src/agents/profile.js';
 import { VoiceError } from '../../src/core/errors.js';
 import type { Listen, ListenRequest } from '../../src/core/listen.js';
 import { createMemoryLockHub } from '../../src/core/memory-lock.js';
 import type { SessionLock } from '../../src/core/ports.js';
 import type { Speak, SpeakRequest } from '../../src/core/speak.js';
-import { createVoiceServer } from '../../src/mcp/server.js';
+import type { VoiceSession } from '../../src/core/voice-session.js';
+import { createVoiceMcpServer, createVoiceServer, type VoiceMcpServerOptions } from '../../src/mcp/server.js';
 
 const cleanups: (() => Promise<void>)[] = [];
 
@@ -14,8 +17,11 @@ afterEach(async () => {
   await Promise.all(cleanups.splice(0).map((close) => close()));
 });
 
-async function connect(listen: Listen, speak: Speak, lock?: SessionLock) {
-  const server = createVoiceServer({ listen, speak, lock, lockCheckIntervalMs: 5 });
+async function connect(listen: Listen, speak: Speak, lock?: SessionLock, options: VoiceMcpServerOptions = {}) {
+  return connectServer(createVoiceServer({ ...options, listen, speak, lock, lockCheckIntervalMs: 5 }));
+}
+
+async function connectServer(server: McpServer) {
   const client = new Client({ name: 'test-client', version: '0.0.0' });
   const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
   await Promise.all([server.connect(serverTransport), client.connect(clientTransport)]);
@@ -39,8 +45,125 @@ describe('createVoiceServer', () => {
     const client = await connect(okListen, okSpeak);
 
     const { tools } = await client.listTools();
-    expect(tools.map((tool) => tool.name).sort()).toEqual(['ask', 'end_voice', 'listen', 'speak', 'start_voice']);
+    expect(tools.map((tool) => tool.name).sort()).toEqual(['ask', 'end_voice', 'listen', 'set_input_mode', 'speak', 'start_voice']);
     expect(client.getInstructions()).toContain('breve');
+    expect(client.getInstructions()).not.toContain('/claudoice:converse');
+  });
+
+  it('expone el flujo como prompt MCP sin activar audio ni reservar la voz', async () => {
+    const listen = vi.fn(okListen);
+    const speak = vi.fn(okSpeak);
+    const lock = createMemoryLockHub().lockFor('OpenCode');
+    const client = await connect(listen, speak, lock, { agent: opencodeAgent });
+
+    const { prompts } = await client.listPrompts();
+    expect(prompts.map((prompt) => prompt.name)).toContain('converse');
+    const prompt = await client.getPrompt({ name: 'converse', arguments: { instructions: 'Responda en inglés.' } });
+    const content = prompt.messages[0]!.content;
+    expect(content.type).toBe('text');
+    if (content.type !== 'text') throw new Error('Se esperaba un prompt de texto');
+    expect(content.text).toContain('claudoice_listen');
+    expect(content.text).toContain('Responda en inglés.');
+    expect(content.text).toContain('**Tú:**');
+    expect(content.text).not.toContain('**Claude:**');
+    expect(await lock.owner()).toBeNull();
+    expect(listen).not.toHaveBeenCalled();
+    expect(speak).not.toHaveBeenCalled();
+
+    const withoutInstructions = await client.getPrompt({ name: 'converse', arguments: {} });
+    expect(withoutInstructions.messages[0]!.content).toMatchObject({
+      type: 'text',
+      text: expect.not.stringContaining('undefined'),
+    });
+  });
+
+  it('el transporte utiliza la sesión del host y propaga los argumentos y la señal', async () => {
+    const session = {
+      start: vi.fn<VoiceSession['start']>(async () => ({
+        status: 'busy',
+        owner: { label: 'Otra sesión', activeForMinutes: 2 },
+      })),
+      end: vi.fn<VoiceSession['end']>(async () => {}),
+      setInputMode: vi.fn<VoiceSession['setInputMode']>(async () => {}),
+      listen: vi.fn<VoiceSession['listen']>(async () => ({ status: 'ok', text: 'hola' })),
+      speak: vi.fn<VoiceSession['speak']>(async () => ({ status: 'ok' })),
+      ask: vi.fn<VoiceSession['ask']>(async () => ({ status: 'selected', option: 1, label: 'Sí', text: 'sí' })),
+    } satisfies VoiceSession;
+    const client = await connectServer(createVoiceMcpServer(session, { agent: opencodeAgent }));
+
+    expect(jsonOf(await client.callTool({ name: 'start_voice', arguments: { takeover: true } }))).toEqual({
+      status: 'busy',
+      owner: { label: 'Otra sesión', activeForMinutes: 2 },
+    });
+    expect(session.start).toHaveBeenCalledWith({ takeover: true });
+    await client.callTool({ name: 'listen', arguments: { maxSeconds: 30 } });
+    expect(session.listen).toHaveBeenCalledWith({ maxSeconds: 30, signal: expect.any(AbortSignal) });
+    await client.callTool({ name: 'speak', arguments: { text: 'Hecho.', listenAfter: false } });
+    expect(session.speak).toHaveBeenCalledWith({ text: 'Hecho.', listenAfter: false, signal: expect.any(AbortSignal) });
+    await client.callTool({
+      name: 'ask',
+      arguments: { question: '¿Seguimos?', options: [{ label: 'Sí' }, { label: 'No' }] },
+    });
+    expect(session.ask).toHaveBeenCalledWith(
+      expect.objectContaining({ question: '¿Seguimos?', signal: expect.any(AbortSignal) }),
+    );
+    await client.callTool({ name: 'end_voice', arguments: {} });
+    expect(session.end).toHaveBeenCalledOnce();
+  });
+
+  describe('mensajes escritos', () => {
+    function hostSession() {
+      return {
+        start: vi.fn<VoiceSession['start']>(async () => ({ status: 'started' })),
+        end: vi.fn<VoiceSession['end']>(async () => {}),
+        setInputMode: vi.fn<VoiceSession['setInputMode']>(async () => {}),
+        listen: vi.fn<VoiceSession['listen']>(async () => ({ status: 'typed' })),
+        speak: vi.fn<VoiceSession['speak']>(async () => ({ status: 'ok' })),
+        ask: vi.fn<VoiceSession['ask']>(async () => ({ status: 'typed' })),
+      } satisfies VoiceSession;
+    }
+    const schemaOf = async (client: Client, name: string) =>
+      (await client.listTools()).tools.find((tool) => tool.name === name)!.inputSchema.properties ?? {};
+
+    it('listen y ask vigilan el transcript que les pasa el hook del host', async () => {
+      const session = hostSession();
+      const typedInput = { next: vi.fn(async () => {}) };
+      const typedInputFor = vi.fn(() => typedInput);
+      const client = await connectServer(createVoiceMcpServer(session, { agent: claudeCodeAgent, typedInput: typedInputFor }));
+
+      const listened = await client.callTool({ name: 'listen', arguments: { transcriptPath: '/t/sesion.jsonl' } });
+      expect(jsonOf(listened)).toEqual({ status: 'typed' });
+      expect(typedInputFor).toHaveBeenCalledWith('/t/sesion.jsonl');
+      expect(session.listen).toHaveBeenCalledWith(expect.objectContaining({ typedInput }));
+
+      await client.callTool({
+        name: 'ask',
+        arguments: { question: '¿Seguimos?', options: [{ label: 'Sí' }, { label: 'No' }], transcriptPath: '/t/sesion.jsonl' },
+      });
+      expect(session.ask).toHaveBeenCalledWith(expect.objectContaining({ typedInput }));
+    });
+
+    it('sin ruta del transcript, la escucha no vigila nada', async () => {
+      const session = hostSession();
+      const typedInputFor = vi.fn(() => ({ next: async () => {} }));
+      const client = await connectServer(createVoiceMcpServer(session, { agent: claudeCodeAgent, typedInput: typedInputFor }));
+
+      await client.callTool({ name: 'listen', arguments: {} });
+      expect(typedInputFor).not.toHaveBeenCalled();
+      expect(session.listen).toHaveBeenCalledWith(expect.objectContaining({ typedInput: undefined }));
+    });
+
+    it('solo publica el argumento si el host sabe avisar de lo escrito', async () => {
+      const withHook = await connectServer(
+        createVoiceMcpServer(hostSession(), { agent: claudeCodeAgent, typedInput: () => ({ next: async () => {} }) }),
+      );
+      const without = await connectServer(createVoiceMcpServer(hostSession(), { agent: opencodeAgent }));
+
+      expect(await schemaOf(withHook, 'listen')).toHaveProperty('transcriptPath');
+      expect(await schemaOf(withHook, 'ask')).toHaveProperty('transcriptPath');
+      expect(await schemaOf(without, 'listen')).not.toHaveProperty('transcriptPath');
+      expect(await schemaOf(without, 'ask')).not.toHaveProperty('transcriptPath');
+    });
   });
 
   it('listen devuelve el resultado del caso de uso como JSON y pasa maxSeconds y signal', async () => {
@@ -160,10 +283,10 @@ describe('createVoiceServer', () => {
   });
 
   describe('varios chats', () => {
-    it('solo uno tiene la voz; el otro puede quitársela y el primero queda en pausa', async () => {
+    it('Claude Code y OpenCode comparten la reserva; el que pierde la voz queda en pausa', async () => {
       const hub = createMemoryLockHub();
-      const chatA = await connect(okListen, okSpeak, hub.lockFor('Proyecto A'));
-      const chatB = await connect(okListen, okSpeak, hub.lockFor('Proyecto B'));
+      const chatA = await connect(okListen, okSpeak, hub.lockFor('Proyecto A'), { agent: claudeCodeAgent });
+      const chatB = await connect(okListen, okSpeak, hub.lockFor('Proyecto B'), { agent: opencodeAgent });
 
       expect(jsonOf(await chatA.callTool({ name: 'start_voice', arguments: {} }))).toEqual({ status: 'started' });
       expect(jsonOf(await chatB.callTool({ name: 'start_voice', arguments: {} }))).toEqual({

@@ -3,7 +3,7 @@ import type { Ask } from '../../src/core/ask.js';
 import { VoiceError } from '../../src/core/errors.js';
 import type { Listen } from '../../src/core/listen.js';
 import { createMemoryLockHub } from '../../src/core/memory-lock.js';
-import type { SessionLock, VoiceResource } from '../../src/core/ports.js';
+import type { SessionLock, TypedInput, VoiceResource } from '../../src/core/ports.js';
 import type { Speak } from '../../src/core/speak.js';
 import { createVoiceSession } from '../../src/core/voice-session.js';
 
@@ -181,6 +181,118 @@ describe('createVoiceSession', () => {
         },
       });
       await expect(a.listen()).rejects.toBe(error);
+    });
+
+    it('cambia a texto, cierra el micrófono y devuelve input_paused a una escucha activa', async () => {
+      const close = vi.fn(async () => {});
+      const listen = Object.assign(
+        async ({ signal }: { signal?: AbortSignal } = {}) => untilAborted(signal),
+        { close },
+      );
+      const { a } = setup({ listen });
+      await a.start();
+
+      const pending = a.listen();
+      await new Promise((resolve) => setTimeout(resolve, 15));
+      await a.setInputMode('text');
+
+      await expect(pending).resolves.toEqual({ status: 'input_paused' });
+      expect(close).toHaveBeenCalledOnce();
+    });
+
+    it('descarta un resultado que llega tarde después de empezar a escribir', async () => {
+      let resolveListen!: (result: { status: 'ok'; text: string }) => void;
+      const close = vi.fn(async () => {});
+      const listen = Object.assign(
+        async () => new Promise<{ status: 'ok'; text: string }>((resolve) => {
+          resolveListen = resolve;
+        }),
+        { close },
+      );
+      const { a } = setup({ listen });
+      await a.start();
+
+      const pending = a.listen();
+      await new Promise((resolve) => setTimeout(resolve, 15));
+      await a.setInputMode('text');
+      resolveListen({ status: 'ok', text: 'audio anterior' });
+
+      await expect(pending).resolves.toEqual({ status: 'input_paused' });
+      expect(close).toHaveBeenCalledOnce();
+    });
+  });
+
+  describe('mensajes escritos', () => {
+    /** Aviso del host que se dispara a mano; registra si se canceló la vigilancia. */
+    function manualTypedInput() {
+      let fire!: () => void;
+      let watching: AbortSignal | undefined;
+      const typedInput: TypedInput = {
+        next: (signal) => {
+          watching = signal;
+          return new Promise<void>((resolve) => {
+            fire = resolve;
+          });
+        },
+      };
+      return { typedInput, fire: () => fire(), watching: () => watching };
+    }
+
+    it('corta una escucha en curso y devuelve typed cuando el usuario envía texto', async () => {
+      const listen = vi.fn(async ({ signal }: { signal?: AbortSignal } = {}) => untilAborted(signal));
+      const { a } = setup({ listen });
+      await a.start();
+      const typed = manualTypedInput();
+
+      const pending = a.listen({ typedInput: typed.typedInput });
+      await new Promise((resolve) => setTimeout(resolve, 15));
+      typed.fire();
+
+      await expect(pending).resolves.toEqual({ status: 'typed' });
+      expect(listen.mock.calls[0]![0]!.signal!.aborted).toBe(true);
+    });
+
+    it('corta también ask', async () => {
+      const ask = vi.fn(async ({ signal }: { signal?: AbortSignal }) => untilAborted(signal));
+      const { a } = setup({ ask });
+      await a.start();
+      const typed = manualTypedInput();
+
+      const pending = a.ask({ question: '¿Cuál?', options: [{ label: 'Una' }, { label: 'Otra' }], typedInput: typed.typedInput });
+      await new Promise((resolve) => setTimeout(resolve, 15));
+      typed.fire();
+
+      await expect(pending).resolves.toEqual({ status: 'typed' });
+    });
+
+    it('sin mensajes escritos devuelve lo que se oyó y deja de vigilar', async () => {
+      const { a } = setup();
+      await a.start();
+      const typed = manualTypedInput();
+
+      await expect(a.listen({ typedInput: typed.typedInput })).resolves.toEqual({ status: 'ok', text: 'hola' });
+      expect(typed.watching()?.aborted).toBe(true);
+    });
+
+    it('si el host no puede vigilar lo escrito, la escucha sigue como siempre', async () => {
+      const { a } = setup();
+      await a.start();
+      const typedInput: TypedInput = { next: async () => Promise.reject(new Error('sin transcript')) };
+
+      await expect(a.listen({ typedInput })).resolves.toEqual({ status: 'ok', text: 'hola' });
+    });
+
+    it('la cancelación del cliente sigue siendo un error, no un mensaje escrito', async () => {
+      const listen = async ({ signal }: { signal?: AbortSignal } = {}) => untilAborted(signal);
+      const { a } = setup({ listen });
+      await a.start();
+      const controller = new AbortController();
+
+      const pending = a.listen({ signal: controller.signal, typedInput: manualTypedInput().typedInput });
+      await new Promise((resolve) => setTimeout(resolve, 15));
+      controller.abort();
+
+      await expect(pending).rejects.toMatchObject({ code: 'ABORTED' });
     });
   });
 

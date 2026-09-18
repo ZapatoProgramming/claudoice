@@ -70,6 +70,7 @@ Para que el usuario sepa que la voz arrancó bien, escribe por texto \`${assista
    - \`no_speech\`: nadie habló. Vuelve a llamar a \`listen\` de inmediato, sin escribir ni decir nada.
    - \`exit\`: el usuario quiere terminar. Ve a **Salida**.
    - \`ok\`: \`text\` es lo que dijo el usuario. Trátalo exactamente como si lo hubiera escrito. ${transcript}
+   - \`typed\`: el usuario escribió en lugar de hablar; su mensaje te llega aparte, en la conversación. Atiéndelo exactamente como si lo hubiera dicho.
    - \`paused\`: ve a **Pausa**.
 2. Atiende el mensaje. Puedes usar cualquier herramienta (leer, buscar, editar código…) igual que en una conversación escrita. Si va a llevar tiempo, avisa antes: ver **Avisos de trabajo largo**.
 3. Escribe tu respuesta completa por texto como \`${assistant} <respuesta>\` y después llama a \`speak\` con su versión hablada. Si devuelve \`paused\`, ve a **Pausa**.
@@ -99,6 +100,7 @@ Durante el bucle, cuando necesites que el usuario decida algo, **no uses el sele
   - \`selected\`: continúa con esa opción (\`text\` trae lo que dijo, por si añadió matices).
   - \`unclear\`: interpreta \`text\`. Si es una respuesta libre clara ("ninguna, usa Deepgram"), úsala. Si no puedes saber qué quiso, confírmalo con una frase breve vía \`speak\` y \`listen\`, o vuelve a llamar a \`ask\`.
   - \`no_answer\`: vuelve al paso 1 del bucle.
+  - \`typed\`: respondió por escrito; su mensaje te llega aparte. Tómalo como su respuesta.
   - \`exit\`: ve a **Salida**.
   - \`paused\`: ve a **Pausa**.
 - Para una confirmación simple de sí o no, usa \`ask\` con las opciones "Sí" y "No".
