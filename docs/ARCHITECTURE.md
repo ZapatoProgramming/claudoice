@@ -18,7 +18,8 @@ Claudoice sigue **puertos y adaptadores** (arquitectura hexagonal). El objetivo:
                 ┌──────────────┴───────────────┐
                 │ adapters/   (salida)         │
                 │  whisper-cpp · elevenlabs    │
-                │  macos-say · ffmpeg · afplay │
+                │  macos-say · kokoro · f5tts  │
+                │  ffmpeg · afplay             │
                 └──────────────────────────────┘
 
   main.ts: composition root. Único módulo que conoce las tres capas.
@@ -40,7 +41,7 @@ Consecuencia: el núcleo se prueba con fakes en memoria y cualquier proveedor nu
 | Puerto | Responsabilidad | Implementaciones |
 |---|---|---|
 | `SpeechToText` | WAV PCM16 mono 16 kHz → texto crudo | `whisper-cpp` |
-| `TextToSpeech` | texto → `AudioClip` | `elevenlabs`, `macos-say` |
+| `TextToSpeech` | texto → `AudioClip` | `elevenlabs`, `macos-say`, `kokoro`, `f5tts` |
 | `AudioSource` | micrófono → trozos PCM16 | `ffmpegMic` |
 | `AudioPlayer` | reproduce un `AudioClip` hasta el final | `afplayPlayer` |
 | `Cue` | señal de micrófono abierto | `afplayCue` |
@@ -139,6 +140,8 @@ listen/speak/ask ─► lock.acquire()      libre → la toma · de otro → res
 end_voice ─► lock.release() → resources.release() tras CLAUDOICE_KEEP_WARM_MINUTES
                └─ durante el margen: si otro chat toma la voz → release al momento
                                      si este chat vuelve a usar la voz → se anula
+sin end_voice ─► ninguna operación en max(CLAUDOICE_KEEP_WARM_MINUTES, 1 min) → resources.release()
+                 └─ la siguiente operación → resources.warmUp() en segundo plano
 ```
 
 `fileSessionLock` guarda `{id, pid, label, since}` en `~/.cache/claudoice/voice.lock`:
@@ -172,11 +175,20 @@ release ───► SIGTERM (SIGKILL a los 3 s)
 - **Timeout de inferencia (60 s)**: si una frase no responde, el servidor se da por colgado, se detiene y la siguiente frase lanza uno nuevo.
 - **Si el proceso muere**, la siguiente frase lo relanza. Si no llega a arrancar, el error se devuelve y el siguiente uso lo reintenta.
 - **Sin huérfanos**: el adaptador mata `whisper-server` en el `exit` del servidor MCP (que `main.ts` provoca también con `SIGINT`, `SIGTERM`, `SIGHUP` y al cerrarse stdin). Para lo que eso no cubre (un `SIGKILL` al proceso MCP), cada `whisper-server` se anota en `~/.cache/claudoice/children/<pid>.json` con el PID de su dueño y una firma de su línea de comando (`whisper-server`, `--port N`). Al arrancar cualquier servidor MCP, y antes de lanzar otro modelo, se matan los registrados cuyo dueño ya no existe y cuya línea de comando coincide (así no se mata a un proceso que heredó el PID).
-- Si el usuario cancela con Esc y nunca se llama a `end_voice`, el servidor sigue cargado hasta que otro chat tome la voz o se cierre este chat.
+- Si el usuario cancela con Esc y nunca se llama a `end_voice`, el servidor se detiene tras `CLAUDOICE_KEEP_WARM_MINUTES` sin ninguna operación de voz (como mínimo 1 minuto, lo que tarda en cerrarse el micrófono), o antes si otro chat toma la voz. La siguiente operación vuelve a preparar STT y TTS a la vez.
 
 ### Kokoro residente (`adapters/tts/kokoro.ts`)
 
-Kokoro es un modelo de Python (torch), así que el adaptador lanza `scripts/kokoro-server.py` con el mismo ciclo de vida que Whisper. El arranque, el sondeo de `/health`, la parada y el registro de huérfanos viven en `adapters/shared/local-server.ts` y los comparten ambos:
+Kokoro es un modelo de Python (torch), así que el adaptador lanza `scripts/kokoro-server.py` con el mismo ciclo de vida que Whisper. Lo común vive en `adapters/shared/`:
+
+| Módulo | Qué comparte | Lo usan |
+|---|---|---|
+| `local-server.ts` | arranque en un puerto libre, sondeo de `/health`, parada, registro de huérfanos | whisper-cpp, kokoro, f5tts |
+| `resident-server.ts` | servidor que vive entre peticiones: arranque perezoso, relanzamiento si muere, timeout por petición | whisper-cpp, `local-tts.ts` |
+| `local-tts.ts` | cliente del protocolo `POST /synthesize` → WAV | kokoro, f5tts |
+| `scripts/local_tts_server.py` | el mismo protocolo del lado de Python | `kokoro-server.py`, `f5tts-server.py` |
+
+Un TTS local nuevo en Python solo aporta su `synthesize(text)` en un script y su configuración y argumentos en el adaptador.
 
 ```
 warmUp / primera frase ─► .venv/bin/python scripts/kokoro-server.py --port <libre> --lang e --voice … --speed …
@@ -187,6 +199,21 @@ release ───► SIGTERM (SIGKILL a los 3 s)
 
 - Mismas garantías que Whisper: cancelar no lo detiene, timeout de 60 s por frase con relanzamiento, relanzamiento si muere.
 - La firma de huérfano es `kokoro-server.py` + `--port N`, no el ejecutable: el Python de macOS puede reescribir `argv[0]`.
+
+### F5-TTS residente (`adapters/tts/f5tts.ts`)
+
+Clona la voz de un audio de referencia (por defecto `src/voices_references/ref_12s.wav` con su transcripción en `ref_12s.txt`) usando el checkpoint en español `jpgallegoar/F5-Spanish`. Mismo ciclo de vida y protocolo que Kokoro:
+
+```
+warmUp / primera frase ─► ¿existen el audio y la transcripción de referencia? (CONFIG_INVALID si no)
+                           └─► .venv/bin/python scripts/f5tts-server.py --port <libre> --ref-audio … --ref-text … --checkpoint … --seed …
+                                └─ carga modelo y vocoder, prepara la referencia con una frase de prueba y abre el puerto
+synthesize ─► POST /synthesize  {"text": "…"}  → audio/wav PCM16 mono 24 kHz
+```
+
+- **Semilla fija** (`F5TTS_SEED`): sin ella, cada frase sonaría con un timbre ligeramente distinto.
+- **Transcripción obligatoria**: sin ella F5-TTS transcribiría la referencia con Whisper en cada arranque.
+- **Tiempos más holgados** que Kokoro: 5 min de arranque (la primera vez descarga ~1,4 GB) y 120 s por frase.
 
 ## Registro de proveedores (`src/adapters/registry.ts`)
 

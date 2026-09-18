@@ -144,6 +144,8 @@ export function untilAborted<T>(promise: Promise<T>, signal?: AbortSignal): Prom
 async function isHealthy(doFetch: typeof fetch, url: string): Promise<boolean> {
   try {
     const response = await doFetch(`${url}/health`, { signal: AbortSignal.timeout(1_000) });
+    // Sin leer el cuerpo, cada sondeo (cada 100 ms mientras carga) retiene su conexión hasta el recolector de basura.
+    void response.body?.cancel().catch(() => {});
     return response.ok;
   } catch {
     return false;

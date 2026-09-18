@@ -9,7 +9,7 @@ import { createRegistry, readEnv, unavailablePort, type PortsByKind, type Provid
 import { fileChildRegistry } from './adapters/shared/child-registry.js';
 import { loadDotEnv, parseAppConfig } from './config.js';
 import { VoiceError, messageOf } from './core/errors.js';
-import { createListen } from './core/listen.js';
+import { DEFAULT_IDLE_TIMEOUT_MS, createListen } from './core/listen.js';
 import { createSpeak } from './core/speak.js';
 import { createVoiceServer } from './mcp/server.js';
 
@@ -62,6 +62,9 @@ async function main(): Promise<void> {
     // y un margen después por si se retoma; otro chat que tome la voz lo libera al momento.
     resources: [stt, tts],
     releaseDelayMs: config.keepWarmMs,
+    // Si la conversación se abandona sin end_voice (Esc), el modelo se descarga igualmente. Nunca antes de que caduque
+    // el micrófono: con CLAUDOICE_KEEP_WARM_MINUTES=0 se recargaría entre una frase y la siguiente.
+    idleReleaseMs: Math.max(config.keepWarmMs, DEFAULT_IDLE_TIMEOUT_MS),
   });
 
   await server.connect(new StdioServerTransport());

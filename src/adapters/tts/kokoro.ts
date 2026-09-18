@@ -1,23 +1,14 @@
-import { join } from 'node:path';
-import { fileURLToPath } from 'node:url';
 import { z } from 'zod';
-import { VoiceError, throwIfAborted } from '../../core/errors.js';
 import type { TextToSpeech } from '../../core/ports.js';
 import { defineProvider, readEnv } from '../registry.js';
 import { fileChildRegistry } from '../shared/child-registry.js';
-import {
-  LOCAL_HOST,
-  launchLocalServer,
-  untilAborted,
-  type LaunchLocalServerDeps,
-  type LocalServer,
-} from '../shared/local-server.js';
+import { LOCAL_HOST, launchLocalServer, type LaunchLocalServerDeps, type LocalServer } from '../shared/local-server.js';
+import { localServerTts } from '../shared/local-tts.js';
+import { PROJECT_PYTHON, scriptPath } from '../shared/paths.js';
 
-/** Raíz del paquete; se resuelve igual desde src/ que desde dist/. */
-const PACKAGE_ROOT = fileURLToPath(new URL('../../../', import.meta.url));
 /** El .venv del proyecto, donde se instalan kokoro y soundfile. */
-export const DEFAULT_KOKORO_PYTHON = join(PACKAGE_ROOT, '.venv', 'bin', 'python');
-export const KOKORO_SERVER_SCRIPT = join(PACKAGE_ROOT, 'scripts', 'kokoro-server.py');
+export const DEFAULT_KOKORO_PYTHON = PROJECT_PYTHON;
+export const KOKORO_SERVER_SCRIPT = scriptPath('kokoro-server.py');
 
 /** Importar torch, cargar el modelo y la voz tarda unos segundos; la primera vez además los descarga. */
 export const KOKORO_STARTUP_TIMEOUT_MS = 120_000;
@@ -55,90 +46,13 @@ export interface KokoroDeps {
  */
 export function kokoroTts(config: KokoroConfig, deps: KokoroDeps = {}): TextToSpeech {
   const launch = deps.launch ?? launchKokoroServer;
-  const doFetch = deps.fetch ?? fetch;
-  const synthesisTimeoutMs = deps.synthesisTimeoutMs ?? KOKORO_SYNTHESIS_TIMEOUT_MS;
-  let server: Promise<LocalServer> | undefined;
-
-  const ensureServer = (): Promise<LocalServer> => {
-    if (server) return server;
-
-    const starting = launch(config);
-    server = starting;
-
-    // Si no llega a arrancar o el proceso muere, el siguiente uso lo relanza.
-    const forget = () => {
-      if (server === starting) server = undefined;
-    };
-    starting.then((running) => running.exited.then(forget), forget);
-    return starting;
-  };
-
-  return {
+  return localServerTts({
     id: 'kokoro',
-
-    async warmUp() {
-      await ensureServer();
-    },
-
-    async release() {
-      const current = server;
-      server = undefined;
-      const running = await current?.catch(() => undefined);
-      await running?.stop();
-    },
-
-    async synthesize(text, { signal } = {}) {
-      throwIfAborted(signal);
-
-      // Cancelar solo deja de esperar: el modelo sigue cargándose para la siguiente frase.
-      const starting = ensureServer();
-      const running = await untilAborted(starting, signal);
-
-      // Límite propio: un kokoro-server colgado no puede dejar a Claude sin voz para siempre.
-      const timeout = AbortSignal.timeout(synthesisTimeoutMs);
-      const timedOut = () => timeout.aborted && !signal?.aborted;
-      const hung = () => {
-        // Se descarta para que la siguiente frase arranque uno nuevo en lugar de volver a esperar a este.
-        if (server === starting) server = undefined;
-        void running.stop().catch(() => {});
-        return new VoiceError(
-          'PROVIDER_FAILED',
-          `kokoro-server no respondió en ${Math.round(synthesisTimeoutMs / 1000)} s; se reiniciará en la siguiente frase.`,
-        );
-      };
-
-      let response: Response;
-      let data: Uint8Array;
-      try {
-        response = await doFetch(`${running.url}/synthesize`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ text }),
-          signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
-        });
-        data = new Uint8Array(await response.arrayBuffer());
-      } catch (error) {
-        throw timedOut() ? hung() : error;
-      }
-      throwIfAborted(signal);
-
-      if (!response.ok) {
-        throw new VoiceError('PROVIDER_FAILED', `kokoro-server no pudo generar el audio: ${errorDetail(data, response.status)}`);
-      }
-      if (data.byteLength === 0) throw new VoiceError('PROVIDER_FAILED', 'kokoro-server devolvió un audio vacío.');
-      return { data, mimeType: 'audio/wav' };
-    },
-  };
-}
-
-function errorDetail(data: Uint8Array, status: number): string {
-  try {
-    const body = JSON.parse(new TextDecoder().decode(data)) as { error?: unknown };
-    if (typeof body.error === 'string') return body.error;
-  } catch {
-    // Sin cuerpo JSON: basta con el código.
-  }
-  return `respuesta HTTP ${status}`;
+    name: 'kokoro-server',
+    launch: () => launch(config),
+    synthesisTimeoutMs: deps.synthesisTimeoutMs ?? KOKORO_SYNTHESIS_TIMEOUT_MS,
+    fetch: deps.fetch,
+  });
 }
 
 /** Arranca kokoro-server en un puerto libre y resuelve cuando el modelo y la voz están cargados. */

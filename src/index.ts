@@ -137,6 +137,22 @@ export {
   type KokoroDeps,
   type LaunchKokoroServer,
 } from './adapters/tts/kokoro.js';
+export {
+  DEFAULT_F5TTS_CHECKPOINT,
+  DEFAULT_F5TTS_PYTHON,
+  DEFAULT_F5TTS_REF_AUDIO,
+  DEFAULT_F5TTS_REF_TEXT,
+  DEFAULT_F5TTS_VOCAB,
+  F5TTS_SERVER_SCRIPT,
+  F5TTS_STARTUP_TIMEOUT_MS,
+  F5TTS_SYNTHESIS_TIMEOUT_MS,
+  f5tts,
+  f5ttsTts,
+  launchF5ttsServer,
+  type F5ttsConfig,
+  type F5ttsDeps,
+  type LaunchF5ttsServer,
+} from './adapters/tts/f5tts.js';
 export { DEFAULT_MIC_DEVICE, ffmpegMic, type FfmpegMicConfig } from './adapters/audio/ffmpeg-mic.js';
 export { MACOS_TINK, afplayCue, afplayPlayer, type AfplayConfig } from './adapters/audio/afplay-player.js';
 export {
@@ -171,6 +187,17 @@ export {
   type LocalServer,
   type LocalServerSpec,
 } from './adapters/shared/local-server.js';
+export {
+  replyErrorDetail,
+  replyJson,
+  residentServer,
+  type ResidentServer,
+  type ResidentServerOptions,
+  type ServerReply,
+  type ServerRequest,
+} from './adapters/shared/resident-server.js';
+export { localServerTts, type LocalServerTtsOptions } from './adapters/shared/local-tts.js';
+export { PACKAGE_ROOT, PROJECT_PYTHON, fileExists, scriptPath } from './adapters/shared/paths.js';
 
 // Servidor MCP
 export { SERVER_INSTRUCTIONS, createVoiceServer, type VoiceServerOptions } from './mcp/server.js';

@@ -58,8 +58,10 @@ export function ffmpegMic(config: FfmpegMicConfig = {}, deps: FfmpegMicDeps = {}
           carry = bytes.subarray(usable);
           if (usable === 0) continue;
 
+          // Una sola copia en lugar de leer muestra a muestra: el micrófono entrega audio durante toda la sesión.
+          // s16le coincide con el orden de bytes nativo de los Mac (arm64 y x86_64).
           const samples = new Int16Array(usable / 2);
-          for (let i = 0; i < samples.length; i++) samples[i] = bytes.readInt16LE(i * 2);
+          new Uint8Array(samples.buffer).set(bytes.subarray(0, usable));
           yield samples;
         }
 

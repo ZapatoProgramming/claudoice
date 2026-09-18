@@ -33,6 +33,8 @@ export interface VoiceServerOptions {
   readonly resources?: readonly VoiceResource[];
   /** Tiempo que se mantienen los recursos tras end_voice por si la voz se retoma en este chat. Por defecto, 0. */
   readonly releaseDelayMs?: number;
+  /** Tiempo sin operaciones de voz tras el que se liberan los recursos aunque no se llame a end_voice. Por defecto, 0 (nunca). */
+  readonly idleReleaseMs?: number;
   readonly name?: string;
   readonly version?: string;
   readonly instructions?: string;
@@ -48,6 +50,7 @@ export function createVoiceServer(options: VoiceServerOptions): McpServer {
     checkIntervalMs: options.lockCheckIntervalMs,
     resources: options.resources,
     releaseDelayMs: options.releaseDelayMs,
+    idleReleaseMs: options.idleReleaseMs,
   });
 
   const server = new McpServer(

@@ -57,6 +57,12 @@ export interface VoiceSessionOptions {
   readonly releaseDelayMs?: number;
   /** Cada cuánto se comprueba, durante ese margen, si otro chat tomó la voz. */
   readonly idleCheckIntervalMs?: number;
+  /**
+   * Tiempo sin ninguna operación de voz tras el que se liberan los recursos aunque no se llame a `end`
+   * (el usuario canceló con Esc o la conversación se abandonó). La siguiente operación los vuelve a preparar.
+   * Por defecto 0: desactivado.
+   */
+  readonly idleReleaseMs?: number;
   readonly now?: () => number;
 }
 
@@ -68,6 +74,7 @@ export function createVoiceSession(options: VoiceSessionOptions): VoiceSession {
   const checkIntervalMs = options.checkIntervalMs ?? DEFAULT_LOCK_CHECK_MS;
   const releaseDelayMs = options.releaseDelayMs ?? 0;
   const idleCheckIntervalMs = options.idleCheckIntervalMs ?? DEFAULT_IDLE_CHECK_MS;
+  const idleReleaseMs = options.idleReleaseMs ?? 0;
   const now = options.now ?? Date.now;
   const { lock } = options;
   const resources = options.resources ?? [];
@@ -79,17 +86,38 @@ export function createVoiceSession(options: VoiceSessionOptions): VoiceSession {
     cancelDeferredRelease = undefined;
   };
 
+  /** Operaciones de voz en curso: mientras haya alguna, los recursos no caducan por inactividad. */
+  let active = 0;
+  /** Los recursos se liberaron: la siguiente operación los vuelve a preparar sin esperar a necesitarlos. */
+  let released = false;
+  let idleTimer: ReturnType<typeof setTimeout> | undefined;
+  const cancelIdleRelease = () => {
+    clearTimeout(idleTimer);
+    idleTimer = undefined;
+  };
+
   // Sin esperar: el recurso termina de prepararse mientras Claude saluda. Si falla, el primer uso informa del error.
   const warmUpResources = () => {
+    released = false;
     for (const resource of resources) resource.warmUp?.().catch(() => {});
   };
   const releaseResources = async () => {
     keepResources();
+    cancelIdleRelease();
+    released = true;
     await Promise.allSettled(resources.map((resource) => resource.release?.()));
+  };
+
+  /** Si la conversación se abandona sin `end`, el modelo no se queda en memoria mientras el chat siga abierto. */
+  const releaseWhenIdle = () => {
+    cancelIdleRelease();
+    if (idleReleaseMs <= 0 || resources.length === 0 || active > 0) return;
+    idleTimer = setTimeout(() => void releaseResources(), idleReleaseMs);
   };
 
   /** Tras `end`: mantiene los recursos durante el margen por si la voz se retoma aquí, salvo que otro chat la tome. */
   const releaseResourcesLater = async () => {
+    cancelIdleRelease();
     if (releaseDelayMs <= 0 || resources.length === 0) return releaseResources();
     keepResources();
 
@@ -119,6 +147,17 @@ export function createVoiceSession(options: VoiceSessionOptions): VoiceSession {
   const paused = (owner: LockOwner | null): Paused => (owner ? { status: 'paused', by: info(owner) } : { status: 'paused' });
 
   async function exclusive<T>(signal: AbortSignal | undefined, run: (signal: AbortSignal) => Promise<T>): Promise<T | Paused> {
+    cancelIdleRelease();
+    active++;
+    try {
+      return await exclusiveRun(signal, run);
+    } finally {
+      active--;
+      releaseWhenIdle();
+    }
+  }
+
+  async function exclusiveRun<T>(signal: AbortSignal | undefined, run: (signal: AbortSignal) => Promise<T>): Promise<T | Paused> {
     const claim = await lock.acquire();
     if (claim.status === 'busy') {
       await options.listen.close?.();
@@ -126,6 +165,8 @@ export function createVoiceSession(options: VoiceSessionOptions): VoiceSession {
       return paused(claim.owner);
     }
     keepResources();
+    // Tras liberarlos (inactividad, `end` u otro chat), STT y TTS cargan a la vez en lugar de uno tras otro.
+    if (released) warmUpResources();
 
     const controller = new AbortController();
     const forward = () => controller.abort(signal?.reason);
@@ -175,6 +216,7 @@ export function createVoiceSession(options: VoiceSessionOptions): VoiceSession {
       if (result.status === 'busy') return { status: 'busy', owner: info(result.owner) };
       keepResources();
       warmUpResources();
+      releaseWhenIdle();
       // El micrófono queda abierto toda la sesión: así la señal suena en cuanto Claude termina de hablar.
       options.listen.open?.();
       return result.previous ? { status: 'started', tookOverFrom: info(result.previous) } : { status: 'started' };

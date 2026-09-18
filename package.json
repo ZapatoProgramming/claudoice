@@ -1,7 +1,7 @@
 {
   "name": "claudoice",
   "version": "0.1.0",
-  "description": "Plugin de Claude Code para conversar por voz: STT y TTS intercambiables detrás de puertos.",
+  "description": "Voz para agentes de programación mediante MCP: STT, TTS e integración con el agente intercambiables.",
   "type": "module",
   "main": "./dist/index.js",
   "types": "./dist/index.d.ts",
@@ -21,12 +21,13 @@
   "files": [
     "dist",
     "commands",
+    "hooks",
     ".claude-plugin",
     ".mcp.json",
     "scripts"
   ],
   "scripts": {
-    "build": "tsc -p tsconfig.build.json",
+    "build": "tsc -p tsconfig.build.json && node scripts/generate-commands.mjs",
     "typecheck": "tsc -p tsconfig.json",
     "test": "vitest run",
     "download-model": "sh scripts/download-model.sh"

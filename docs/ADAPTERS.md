@@ -108,12 +108,14 @@ export const miSttProvider = defineProvider({
 
 Un TTS es igual, con `kind: 'tts'` y `synthesize` devolviendo `{ data, mimeType }`. Mira `src/adapters/tts/elevenlabs.ts` (SDK) y `src/adapters/tts/macos-say.ts` (proceso local) como referencia.
 
+Si tu TTS es un modelo de Python que conviene mantener cargado, no escribas el ciclo de vida: crea un script que llame a `serve()` de `scripts/local_tts_server.py` con tu función `synthesize(text)` y, en el adaptador, usa `localServerTts` de `adapters/shared/local-tts.ts`. Referencia: `src/adapters/tts/f5tts.ts` y `scripts/f5tts-server.py`.
+
 ### 2. Regístralo
 
 `src/adapters/builtin.ts`:
 
 ```ts
-export const builtinProviders = [whisperCpp, elevenLabs, macosSay, miSttProvider];
+export const builtinProviders = [whisperCpp, elevenLabs, macosSay, kokoro, f5tts, miSttProvider];
 ```
 
 ### 3. Pruébalo con el contrato

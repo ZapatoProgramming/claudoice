@@ -81,9 +81,9 @@ describe('unavailablePort', () => {
 });
 
 describe('builtinProviders', () => {
-  it('incluye whisper-cpp como STT y elevenlabs, macos-say y kokoro como TTS', () => {
+  it('incluye whisper-cpp como STT y elevenlabs, macos-say, kokoro y f5tts como TTS', () => {
     const registry = createRegistry(builtinProviders);
     expect(registry.list('stt').map((p) => p.id)).toEqual(['whisper-cpp']);
-    expect(registry.list('tts').map((p) => p.id)).toEqual(['elevenlabs', 'macos-say', 'kokoro']);
+    expect(registry.list('tts').map((p) => p.id)).toEqual(['elevenlabs', 'macos-say', 'kokoro', 'f5tts']);
   });
 });

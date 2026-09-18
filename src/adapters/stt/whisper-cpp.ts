@@ -1,4 +1,3 @@
-import { access } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { z } from 'zod';
@@ -6,13 +5,9 @@ import { VoiceError, throwIfAborted } from '../../core/errors.js';
 import type { SpeechToText } from '../../core/ports.js';
 import { defineProvider, readEnv } from '../registry.js';
 import { fileChildRegistry } from '../shared/child-registry.js';
-import {
-  LOCAL_HOST,
-  launchLocalServer,
-  untilAborted,
-  type LaunchLocalServerDeps,
-  type LocalServer,
-} from '../shared/local-server.js';
+import { LOCAL_HOST, launchLocalServer, type LaunchLocalServerDeps, type LocalServer } from '../shared/local-server.js';
+import { fileExists } from '../shared/paths.js';
+import { replyErrorDetail, replyJson, residentServer } from '../shared/resident-server.js';
 
 export const DEFAULT_WHISPER_MODEL = join(homedir(), '.cache', 'claudoice', 'ggml-large-v3-turbo.bin');
 /** Silero VAD: si el audio no tiene voz, Whisper no transcribe nada en lugar de inventar frases. */
@@ -55,56 +50,33 @@ export interface WhisperCppDeps {
  */
 export function whisperCppStt(config: WhisperCppConfig, deps: WhisperCppDeps = {}): SpeechToText {
   const launch = deps.launch ?? launchWhisperServer;
-  const doFetch = deps.fetch ?? fetch;
-  const fileExists = deps.fileExists ?? exists;
-  const inferenceTimeoutMs = deps.inferenceTimeoutMs ?? WHISPER_INFERENCE_TIMEOUT_MS;
-  let server: Promise<WhisperServer> | undefined;
+  const exists = deps.fileExists ?? fileExists;
 
-  const ensureServer = (): Promise<WhisperServer> => {
-    if (server) return server;
-
-    const starting = (async () => {
-      if (!(await fileExists(config.model))) {
+  const server = residentServer({
+    name: 'whisper-server',
+    launch: async () => {
+      if (!(await exists(config.model))) {
         throw new VoiceError(
           'MODEL_MISSING',
           `No encuentro el modelo de Whisper en ${config.model}. Descárgalo con: npm run download-model`,
         );
       }
-      return launch({ ...config, vadModel: await resolveVadModel(config.vadModel, fileExists) });
-    })();
-    server = starting;
-
-    // Si no llega a arrancar o el proceso muere, el siguiente uso lo relanza.
-    const forget = () => {
-      if (server === starting) server = undefined;
-    };
-    starting.then((running) => running.exited.then(forget), forget);
-    return starting;
-  };
+      return launch({ ...config, vadModel: await resolveVadModel(config.vadModel, exists) });
+    },
+    requestTimeoutMs: deps.inferenceTimeoutMs ?? WHISPER_INFERENCE_TIMEOUT_MS,
+    fetch: deps.fetch,
+  });
 
   return {
     id: 'whisper-cpp',
-
-    async warmUp() {
-      await ensureServer();
-    },
-
-    async release() {
-      const current = server;
-      server = undefined;
-      const running = await current?.catch(() => undefined);
-      await running?.stop();
-    },
+    warmUp: () => server.warmUp(),
+    release: () => server.release(),
 
     async transcribe(clip, { signal, language } = {}) {
       throwIfAborted(signal);
       if (clip.mimeType !== 'audio/wav') {
         throw new VoiceError('INVALID_INPUT', `whisper-cpp necesita audio/wav y recibió ${clip.mimeType}.`);
       }
-
-      // Cancelar solo deja de esperar: el modelo sigue cargándose para la siguiente frase.
-      const starting = ensureServer();
-      const running = await untilAborted(starting, signal);
 
       const form = new FormData();
       form.append('file', new Blob([new Uint8Array(clip.data)], { type: 'audio/wav' }), 'utterance.wav');
@@ -113,35 +85,13 @@ export function whisperCppStt(config: WhisperCppConfig, deps: WhisperCppDeps = {
       form.append('no_timestamps', 'true');
       if (config.prompt) form.append('prompt', config.prompt);
 
-      // Límite propio: un whisper-server colgado no puede dejar la escucha esperando para siempre.
-      const timeout = AbortSignal.timeout(inferenceTimeoutMs);
-      const timedOut = () => timeout.aborted && !signal?.aborted;
-      const hung = () => {
-        // Se descarta para que la siguiente frase arranque uno nuevo en lugar de volver a esperar a este.
-        if (server === starting) server = undefined;
-        void running.stop().catch(() => {});
-        return new VoiceError(
-          'PROVIDER_FAILED',
-          `whisper-server no respondió en ${Math.round(inferenceTimeoutMs / 1000)} s; se reiniciará en la siguiente frase.`,
-        );
-      };
-
-      const response = await doFetch(`${running.url}/inference`, {
-        method: 'POST',
-        body: form,
-        signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
-      }).catch((error: unknown): never => {
-        throw timedOut() ? hung() : error;
-      });
-      const body = (await response.json().catch(() => ({}))) as { text?: unknown; error?: unknown };
-      throwIfAborted(signal);
-      if (timedOut()) throw hung();
-      if (!response.ok || typeof body.text !== 'string') {
-        const detail = typeof body.error === 'string' ? body.error : `respuesta HTTP ${response.status}`;
-        throw new VoiceError('PROVIDER_FAILED', `whisper-server no pudo transcribir: ${detail}`);
+      const reply = await server.request('/inference', { method: 'POST', body: form, signal });
+      const { text } = replyJson(reply);
+      if (!reply.ok || typeof text !== 'string') {
+        throw new VoiceError('PROVIDER_FAILED', `whisper-server no pudo transcribir: ${replyErrorDetail(reply)}`);
       }
 
-      return body.text
+      return text
         .split('\n')
         .map((line) => line.trim())
         .filter(Boolean)
@@ -181,25 +131,16 @@ export function launchWhisperServer(
 /** El VAD es opcional salvo que se configure explícitamente: entonces su ausencia es un error. */
 async function resolveVadModel(
   configured: string | undefined,
-  fileExists: (path: string) => Promise<boolean>,
+  exists: (path: string) => Promise<boolean>,
 ): Promise<string | undefined> {
   if (configured === undefined) {
-    return (await fileExists(DEFAULT_WHISPER_VAD_MODEL)) ? DEFAULT_WHISPER_VAD_MODEL : undefined;
+    return (await exists(DEFAULT_WHISPER_VAD_MODEL)) ? DEFAULT_WHISPER_VAD_MODEL : undefined;
   }
-  if (await fileExists(configured)) return configured;
+  if (await exists(configured)) return configured;
   throw new VoiceError(
     'MODEL_MISSING',
     `No encuentro el modelo de VAD en ${configured}. Descárgalo con: npm run download-model`,
   );
-}
-
-async function exists(path: string): Promise<boolean> {
-  try {
-    await access(path);
-    return true;
-  } catch {
-    return false;
-  }
 }
 
 export const whisperCpp = defineProvider({

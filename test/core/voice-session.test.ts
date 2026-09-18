@@ -27,6 +27,7 @@ function setup(
     ask?: Ask;
     resources?: { a?: readonly VoiceResource[]; b?: readonly VoiceResource[] };
     releaseDelayMs?: number;
+    idleReleaseMs?: number;
   } = {},
 ) {
   let clock = 10 * MINUTE;
@@ -41,6 +42,7 @@ function setup(
       resources,
       checkIntervalMs: 5,
       releaseDelayMs: overrides.releaseDelayMs,
+      idleReleaseMs: overrides.idleReleaseMs,
       idleCheckIntervalMs: 5,
       listen:
         overrides.listen ??
@@ -460,6 +462,96 @@ describe('createVoiceSession', () => {
         await wait(40);
 
         expect(whisper.release).toHaveBeenCalledTimes(1);
+      });
+    });
+
+    describe('sin usar la voz', () => {
+      const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
+      it('se liberan si tras start no llega ninguna operación en el plazo', async () => {
+        const whisper = fakeResource();
+        const { a } = setup({ resources: { a: [whisper] }, idleReleaseMs: 30 });
+        await a.start();
+
+        await wait(80);
+
+        expect(whisper.release).toHaveBeenCalledTimes(1);
+      });
+
+      it('cada operación reinicia el plazo', async () => {
+        const whisper = fakeResource();
+        const { a } = setup({ resources: { a: [whisper] }, idleReleaseMs: 100 });
+        await a.start();
+
+        await wait(60);
+        await a.listen();
+        await wait(60);
+        expect(whisper.release).not.toHaveBeenCalled();
+
+        await wait(150);
+        expect(whisper.release).toHaveBeenCalledTimes(1);
+      });
+
+      it('no se liberan mientras dura una operación larga', async () => {
+        const whisper = fakeResource();
+        const { a } = setup({
+          listen: ({ signal } = {}) => untilAborted(signal),
+          resources: { a: [whisper] },
+          idleReleaseMs: 30,
+        });
+        await a.start();
+        const controller = new AbortController();
+
+        const pending = a.listen({ signal: controller.signal });
+        await wait(80);
+        expect(whisper.release).not.toHaveBeenCalled();
+
+        controller.abort();
+        await expect(pending).rejects.toMatchObject({ code: 'ABORTED' });
+      });
+
+      it('la siguiente operación los vuelve a preparar', async () => {
+        const whisper = fakeResource();
+        const { a } = setup({ resources: { a: [whisper] }, idleReleaseMs: 30 });
+        await a.start();
+        await wait(80);
+        expect(whisper.release).toHaveBeenCalledTimes(1);
+
+        await a.speak({ text: 'hola' });
+
+        expect(whisper.warmUp).toHaveBeenCalledTimes(2);
+      });
+
+      it('una operación no los vuelve a preparar si no se liberaron', async () => {
+        const whisper = fakeResource();
+        const { a } = setup({ resources: { a: [whisper] }, idleReleaseMs: 10_000 });
+        await a.start();
+
+        await a.listen();
+        await a.speak({ text: 'hola' });
+
+        expect(whisper.warmUp).toHaveBeenCalledTimes(1);
+      });
+
+      it('tras end manda el margen de end, no el de inactividad', async () => {
+        const whisper = fakeResource();
+        const { a } = setup({ resources: { a: [whisper] }, releaseDelayMs: 10_000, idleReleaseMs: 30 });
+        await a.start();
+
+        await a.end();
+        await wait(80);
+
+        expect(whisper.release).not.toHaveBeenCalled();
+      });
+
+      it('desactivado por defecto', async () => {
+        const whisper = fakeResource();
+        const { a } = setup({ resources: { a: [whisper] } });
+        await a.start();
+
+        await wait(40);
+
+        expect(whisper.release).not.toHaveBeenCalled();
       });
     });
   });
