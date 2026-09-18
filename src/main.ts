@@ -1,22 +1,25 @@
 #!/usr/bin/env node
-import { basename } from 'node:path';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
 import { afplayCue, afplayPlayer } from './adapters/audio/afplay-player.js';
 import { ffmpegMic } from './adapters/audio/ffmpeg-mic.js';
 import { builtinProviders } from './adapters/builtin.js';
 import { fileSessionLock } from './adapters/lock/file-lock.js';
-import { createRegistry, readEnv, unavailablePort, type PortsByKind, type ProviderKind } from './adapters/registry.js';
+import { createRegistry, unavailablePort, type PortsByKind, type ProviderKind } from './adapters/registry.js';
 import { fileChildRegistry } from './adapters/shared/child-registry.js';
+import { resolveAgentContext } from './agents/context.js';
 import { loadDotEnv, parseAppConfig } from './config.js';
+import { createAsk } from './core/ask.js';
 import { VoiceError, messageOf } from './core/errors.js';
 import { DEFAULT_IDLE_TIMEOUT_MS, createListen } from './core/listen.js';
 import { createSpeak } from './core/speak.js';
-import { createVoiceServer } from './mcp/server.js';
+import { createVoiceSession } from './core/voice-session.js';
+import { createVoiceMcpServer } from './mcp/server.js';
 
 /** Composition root: el único módulo que conoce a la vez adaptadores concretos, núcleo y MCP. */
 async function main(): Promise<void> {
   loadDotEnv();
   const config = parseAppConfig(process.env);
+  const agent = resolveAgentContext(process.env, process.cwd());
   const registry = createRegistry(builtinProviders);
 
   const resolve = <K extends ProviderKind>(kind: K, id: string): PortsByKind[K] => {
@@ -31,8 +34,8 @@ async function main(): Promise<void> {
     }
   };
 
-  // Un proceso por chat: la reserva en archivo coordina qué chat tiene la voz.
-  const lock = fileSessionLock({ label: basename(readEnv(process.env, 'CLAUDE_PROJECT_DIR') ?? process.cwd()) });
+  // Una sesión por conexión stdio. Un host que comparte MCP entre chats necesita un adaptador por conversación.
+  const lock = fileSessionLock({ label: agent.label });
   process.on('exit', () => lock.releaseSync());
   for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP'] as const) process.once(signal, () => process.exit(0));
   process.stdin.once('end', () => process.exit(0));
@@ -48,16 +51,19 @@ async function main(): Promise<void> {
   const stt = resolve('stt', config.stt);
   const tts = resolve('tts', config.tts);
 
-  const server = createVoiceServer({
+  const listen = createListen({
+    source: ffmpegMic({ device: config.micDevice }),
+    stt,
+    cue: config.cueSound ? afplayCue(config.cueSound) : undefined,
+    language: config.language,
+    endpointer: { silenceMs: config.silenceMs },
+  });
+  const speak = createSpeak({ tts, player: afplayPlayer() });
+  const session = createVoiceSession({
     lock,
-    listen: createListen({
-      source: ffmpegMic({ device: config.micDevice }),
-      stt,
-      cue: config.cueSound ? afplayCue(config.cueSound) : undefined,
-      language: config.language,
-      endpointer: { silenceMs: config.silenceMs },
-    }),
-    speak: createSpeak({ tts, player: afplayPlayer() }),
+    listen,
+    speak,
+    ask: createAsk({ listen, speak }),
     // Lo costoso de los proveedores (el modelo de Whisper) vive mientras este chat tiene la voz
     // y un margen después por si se retoma; otro chat que tome la voz lo libera al momento.
     resources: [stt, tts],
@@ -66,9 +72,10 @@ async function main(): Promise<void> {
     // el micrófono: con CLAUDOICE_KEEP_WARM_MINUTES=0 se recargaría entre una frase y la siguiente.
     idleReleaseMs: Math.max(config.keepWarmMs, DEFAULT_IDLE_TIMEOUT_MS),
   });
+  const server = createVoiceMcpServer(session, { agent: agent.profile });
 
   await server.connect(new StdioServerTransport());
-  log(`listo (STT: ${config.stt}, TTS: ${config.tts})`);
+  log(`listo (agente: ${agent.profile.id}, STT: ${config.stt}, TTS: ${config.tts})`);
 }
 
 // stdout pertenece al protocolo MCP: todo log va a stderr.

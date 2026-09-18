@@ -1,27 +1,31 @@
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js';
+import { z } from 'zod';
+import { genericAgent, type AgentProfile } from '../agents/profile.js';
+import { createConversationPrompt, createServerInstructions } from '../conversation/prompt.js';
 import { createAsk, type Ask } from '../core/ask.js';
 import { VoiceError, messageOf } from '../core/errors.js';
 import type { Listen } from '../core/listen.js';
 import { createMemoryLockHub } from '../core/memory-lock.js';
 import type { SessionLock, VoiceResource } from '../core/ports.js';
 import type { Speak } from '../core/speak.js';
-import { createVoiceSession } from '../core/voice-session.js';
+import { createVoiceSession, type VoiceSession } from '../core/voice-session.js';
 import { askInputShape, listenInputShape, speakInputShape, startVoiceInputShape } from './schemas.js';
 
 export const SERVER_NAME = 'claudoice';
 export const SERVER_VERSION = '0.1.0';
 
-export const SERVER_INSTRUCTIONS = [
-  'Claudoice da voz a Claude: `listen` escucha al usuario por el micrófono, `speak` le responde en voz alta y `ask` le hace una pregunta con opciones.',
-  'Responde siempre de forma breve y directa (1–3 frases): sin introducciones, sin resúmenes finales y sin detalles que no se hayan pedido. Si el usuario pide más detalle, amplía solo esa respuesta.',
-  'Pasa a `speak` solo texto plano pensado para oírse: sin markdown, código, rutas, URLs ni listas. Si hay código, muéstralo en el texto de la respuesta y en voz di únicamente qué hace.',
-  'Durante una conversación por voz, cuando necesites que el usuario elija entre opciones usa `ask` (una pregunta por llamada), nunca un selector de la terminal.',
-  'Solo un chat puede usar la voz a la vez. Si una herramienta de voz devuelve {"status":"paused"}, otro chat la tomó: no uses más herramientas de voz y avisa por texto.',
-  'Para conversar en bucle el usuario usa el comando /claudoice:converse.',
-].join('\n');
+export const SERVER_INSTRUCTIONS = createServerInstructions();
 
-export interface VoiceServerOptions {
+export interface VoiceMcpServerOptions {
+  readonly name?: string;
+  readonly version?: string;
+  readonly instructions?: string;
+  /** Presentación del host; por defecto, MCP genérico sin hooks ni comandos de Claude Code. */
+  readonly agent?: AgentProfile;
+}
+
+export interface VoiceServerOptions extends VoiceMcpServerOptions {
   readonly listen: Listen;
   readonly speak: Speak;
   /** Por defecto se compone con `listen` y `speak`. */
@@ -35,12 +39,9 @@ export interface VoiceServerOptions {
   readonly releaseDelayMs?: number;
   /** Tiempo sin operaciones de voz tras el que se liberan los recursos aunque no se llame a end_voice. Por defecto, 0 (nunca). */
   readonly idleReleaseMs?: number;
-  readonly name?: string;
-  readonly version?: string;
-  readonly instructions?: string;
 }
 
-/** Adaptador de entrada MCP: traduce llamadas a tools en casos de uso y errores en resultados legibles. */
+/** Atajo compatible para consumidores que quieren componer la sesión y el servidor en una llamada. */
 export function createVoiceServer(options: VoiceServerOptions): McpServer {
   const session = createVoiceSession({
     lock: options.lock ?? createMemoryLockHub().lockFor(SERVER_NAME),
@@ -52,10 +53,29 @@ export function createVoiceServer(options: VoiceServerOptions): McpServer {
     releaseDelayMs: options.releaseDelayMs,
     idleReleaseMs: options.idleReleaseMs,
   });
+  return createVoiceMcpServer(session, options);
+}
 
+/** Adaptador MCP puro: recibe una sesión ya compuesta; su identidad y ciclo de vida los decide el host. */
+export function createVoiceMcpServer(session: VoiceSession, options: VoiceMcpServerOptions = {}): McpServer {
+  const agent = options.agent ?? genericAgent;
   const server = new McpServer(
     { name: options.name ?? SERVER_NAME, version: options.version ?? SERVER_VERSION },
-    { instructions: options.instructions ?? SERVER_INSTRUCTIONS },
+    { instructions: options.instructions ?? createServerInstructions(agent) },
+  );
+
+  server.registerPrompt(
+    'converse',
+    {
+      title: 'Conversar por voz',
+      description: 'Conversación por voz: escucha, responde y vuelve a escuchar hasta que el usuario pida salir.',
+      argsSchema: {
+        instructions: z.string().optional().describe('Instrucciones adicionales del usuario para esta conversación.'),
+      },
+    },
+    ({ instructions }) => ({
+      messages: [{ role: 'user', content: { type: 'text', text: createConversationPrompt(agent, instructions) } }],
+    }),
   );
 
   server.registerTool(

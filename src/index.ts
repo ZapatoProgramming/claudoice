@@ -199,5 +199,23 @@ export {
 export { localServerTts, type LocalServerTtsOptions } from './adapters/shared/local-tts.js';
 export { PACKAGE_ROOT, PROJECT_PYTHON, fileExists, scriptPath } from './adapters/shared/paths.js';
 
+// Integraciones de agentes y flujo compartido
+export {
+  builtinAgents,
+  claudeCodeAgent,
+  genericAgent,
+  opencodeAgent,
+  resolveAgentProfile,
+  type AgentProfile,
+} from './agents/profile.js';
+export { resolveAgentContext, type AgentContext } from './agents/context.js';
+export { createConversationPrompt, createServerInstructions, VOICE_TOOL_NAMES } from './conversation/prompt.js';
+
 // Servidor MCP
-export { SERVER_INSTRUCTIONS, createVoiceServer, type VoiceServerOptions } from './mcp/server.js';
+export {
+  SERVER_INSTRUCTIONS,
+  createVoiceMcpServer,
+  createVoiceServer,
+  type VoiceMcpServerOptions,
+  type VoiceServerOptions,
+} from './mcp/server.js';
