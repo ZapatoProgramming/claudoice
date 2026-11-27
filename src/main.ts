@@ -6,29 +6,30 @@ import { builtinProviders } from './adapters/builtin.js';
 import { fileSessionLock } from './adapters/lock/file-lock.js';
 import { createRegistry, unavailablePort, type PortsByKind, type ProviderKind } from './adapters/registry.js';
 import { fileChildRegistry } from './adapters/shared/child-registry.js';
+import { setupHint } from './adapters/shared/paths.js';
 import { queuedInput } from './agents/claude-code/queued-input.js';
 import { resolveAgentContext } from './agents/context.js';
-import { loadDotEnv, parseAppConfig } from './config.js';
+import { createDotEnv, parseAppConfig } from './config.js';
 import { createAsk } from './core/ask.js';
 import { VoiceError, messageOf } from './core/errors.js';
 import { DEFAULT_IDLE_TIMEOUT_MS, createListen } from './core/listen.js';
+import { createReloadableSession } from './core/reloadable-session.js';
 import { createSpeak } from './core/speak.js';
 import { createVoiceSession } from './core/voice-session.js';
 import { createVoiceMcpServer } from './mcp/server.js';
 
 /** Composition root: el único módulo que conoce a la vez adaptadores concretos, núcleo y MCP. */
 async function main(): Promise<void> {
-  loadDotEnv();
-  const config = parseAppConfig(process.env);
+  const dotEnv = createDotEnv();
+  dotEnv.refresh();
   const agent = resolveAgentContext(process.env, process.cwd());
   const registry = createRegistry(builtinProviders);
 
   const resolve = <K extends ProviderKind>(kind: K, id: string): PortsByKind[K] => {
     try {
-      return registry.resolve(kind, id, process.env);
+      return withSetupHint(() => registry.resolve(kind, id, process.env));
     } catch (error) {
-      const voiceError =
-        error instanceof VoiceError ? error : new VoiceError('CONFIG_INVALID', messageOf(error), { cause: error });
+      const voiceError = error as VoiceError;
       log(voiceError.message);
       // El servidor arranca igualmente: el error llegará como resultado de la tool.
       return unavailablePort(kind, id, voiceError);
@@ -49,31 +50,42 @@ async function main(): Promise<void> {
     })
     .catch(() => {});
 
-  const stt = resolve('stt', config.stt);
-  const tts = resolve('tts', config.tts);
+  /** Compone la voz con la configuración del momento: al arrancar y cada vez que cambia el .env. */
+  const buildSession = () => {
+    const config = withSetupHint(() => parseAppConfig(process.env));
+    const stt = resolve('stt', config.stt);
+    const tts = resolve('tts', config.tts);
 
-  const listen = createListen({
-    source: ffmpegMic({ device: config.micDevice }),
-    stt,
-    cue: config.cueSound ? afplayCue(config.cueSound) : undefined,
-    language: config.language,
-    endpointer: { silenceMs: config.silenceMs },
-    // Se consulta solo al fallar: listar dispositivos lanza otro ffmpeg.
-    describeInput: () => describeMicInput(config.micDevice),
-  });
-  const speak = createSpeak({ tts, player: afplayPlayer() });
-  const session = createVoiceSession({
-    lock,
-    listen,
-    speak,
-    ask: createAsk({ listen, speak }),
-    // Lo costoso de los proveedores (el modelo de Whisper) vive mientras este chat tiene la voz
-    // y un margen después por si se retoma; otro chat que tome la voz lo libera al momento.
-    resources: [stt, tts],
-    releaseDelayMs: config.keepWarmMs,
-    // Si la conversación se abandona sin end_voice (Esc), el modelo se descarga igualmente. Nunca antes de que caduque
-    // el micrófono: con CLAUDOICE_KEEP_WARM_MINUTES=0 se recargaría entre una frase y la siguiente.
-    idleReleaseMs: Math.max(config.keepWarmMs, DEFAULT_IDLE_TIMEOUT_MS),
+    const listen = createListen({
+      source: ffmpegMic({ device: config.micDevice }),
+      stt,
+      cue: config.cueSound ? afplayCue(config.cueSound) : undefined,
+      language: config.language,
+      endpointer: { silenceMs: config.silenceMs },
+      // Se consulta solo al fallar: listar dispositivos lanza otro ffmpeg.
+      describeInput: () => describeMicInput(config.micDevice),
+    });
+    const speak = createSpeak({ tts, player: afplayPlayer() });
+    log(`voz: STT ${config.stt}, TTS ${config.tts}`);
+    return createVoiceSession({
+      lock,
+      listen,
+      speak,
+      ask: createAsk({ listen, speak }),
+      // Lo costoso de los proveedores (el modelo de Whisper) vive mientras este chat tiene la voz
+      // y un margen después por si se retoma; otro chat que tome la voz lo libera al momento.
+      resources: [stt, tts],
+      releaseDelayMs: config.keepWarmMs,
+      // Si la conversación se abandona sin end_voice (Esc), el modelo se descarga igualmente. Nunca antes de que caduque
+      // el micrófono: con CLAUDOICE_KEEP_WARM_MINUTES=0 se recargaría entre una frase y la siguiente.
+      idleReleaseMs: Math.max(config.keepWarmMs, DEFAULT_IDLE_TIMEOUT_MS),
+    });
+  };
+
+  const session = createReloadableSession({
+    build: buildSession,
+    changed: () => dotEnv.refresh(),
+    onBuildError: (error) => log(messageOf(error)),
   });
   const server = createVoiceMcpServer(session, {
     agent: agent.profile,
@@ -82,7 +94,19 @@ async function main(): Promise<void> {
   });
 
   await server.connect(new StdioServerTransport());
-  log(`listo (agente: ${agent.profile.id}, STT: ${config.stt}, TTS: ${config.tts})`);
+  log(`listo (agente: ${agent.profile.id})`);
+}
+
+/** Un error de configuración dice cómo arreglarlo. En el plugin, eso es /claudoice:setup. */
+function withSetupHint<T>(build: () => T): T {
+  try {
+    return build();
+  } catch (error) {
+    const voiceError =
+      error instanceof VoiceError ? error : new VoiceError('CONFIG_INVALID', messageOf(error), { cause: error });
+    const hint = setupHint('configurarlo', '');
+    throw hint ? new VoiceError(voiceError.code, `${voiceError.message}\n${hint}.`, { cause: voiceError }) : voiceError;
+  }
 }
 
 // stdout pertenece al protocolo MCP: todo log va a stderr.

@@ -667,4 +667,51 @@ describe('createVoiceSession', () => {
       });
     });
   });
+
+  describe('dispose', () => {
+    const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
+    it('libera los recursos al momento aunque haya margen tras end', async () => {
+      const whisper = fakeResource();
+      const { a } = setup({ resources: { a: [whisper] }, releaseDelayMs: 10_000 });
+      await a.start();
+      await a.end();
+
+      await a.dispose();
+
+      expect(whisper.release).toHaveBeenCalledTimes(1);
+    });
+
+    it('anula la liberación diferida: no los libera dos veces', async () => {
+      const whisper = fakeResource();
+      const { a } = setup({ resources: { a: [whisper] }, releaseDelayMs: 30, idleReleaseMs: 30 });
+      await a.start();
+      await a.end();
+
+      await a.dispose();
+      await wait(80);
+
+      expect(whisper.release).toHaveBeenCalledTimes(1);
+    });
+
+    it('cierra el micrófono', async () => {
+      const close = vi.fn(async () => {});
+      const listen: Listen = Object.assign(async () => ({ status: 'ok' as const, text: 'hola' }), { close });
+      const { a } = setup({ listen });
+      await a.start();
+
+      await a.dispose();
+
+      expect(close).toHaveBeenCalled();
+    });
+
+    it('no suelta la reserva: la sesión que la sustituye la comparte', async () => {
+      const { a, b } = setup();
+      await a.start();
+
+      await a.dispose();
+
+      await expect(b.start()).resolves.toMatchObject({ status: 'busy' });
+    });
+  });
 });

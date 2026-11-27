@@ -20,6 +20,8 @@ export const PACKAGE_ROOT = findPackageRoot(dirname(fileURLToPath(import.meta.ur
 
 /** Dónde viven los datos del usuario: lo que no se puede perder al actualizar el código. */
 export interface DataLayout {
+  /** Los datos son los del plugin de Claude Code (CLAUDOICE_DATA_DIR), no los del repo. */
+  readonly plugin: boolean;
   readonly root: string;
   readonly envFile: string;
   /** El .venv donde se instalan los TTS de Python (kokoro, f5-tts). */
@@ -37,9 +39,10 @@ export function resolveDataLayout(env: Env, packageRoot: string): DataLayout {
   // Un host que no sustituye ${CLAUDE_PLUGIN_DATA} lo pasa tal cual: mejor el layout del repo que una carpeta con ese nombre.
   if (dataDir && !dataDir.includes('${')) {
     const root = resolve(dataDir);
-    return { root, envFile: join(root, '.env'), venv: join(root, '.venv'), voicesDir: join(root, 'voices') };
+    return { plugin: true, root, envFile: join(root, '.env'), venv: join(root, '.venv'), voicesDir: join(root, 'voices') };
   }
   return {
+    plugin: false,
     root: packageRoot,
     envFile: join(packageRoot, '.env'),
     venv: join(packageRoot, '.venv'),
@@ -52,9 +55,19 @@ export const DATA_LAYOUT = resolveDataLayout(process.env, PACKAGE_ROOT);
 /** Python del .venv de los datos del usuario. */
 export const PROJECT_PYTHON = join(DATA_LAYOUT.venv, 'bin', 'python');
 
-/** Cómo crear ese .venv con los paquetes indicados, para los mensajes de error. */
+/**
+ * Cómo crear ese .venv con los paquetes indicados, para los mensajes de error. kokoro exige Python 3.10–3.12:
+ * el python3 de macOS es 3.9 y el de Homebrew, más nuevo de la cuenta.
+ */
 export const venvInstallHint = (packages: string): string =>
-  `python3 -m venv "${DATA_LAYOUT.venv}" && "${join(DATA_LAYOUT.venv, 'bin', 'pip')}" install ${packages}`;
+  `python3.12 -m venv "${DATA_LAYOUT.venv}" && "${join(DATA_LAYOUT.venv, 'bin', 'pip')}" install ${packages}`;
+
+/**
+ * Cómo arreglar lo que falta, para los mensajes de error. Quien instaló el plugin no tiene el repo ni npm:
+ * lo arregla /claudoice:setup. Desde el código, `repoFix`. Sin punto final, para que quien llama lo continúe.
+ */
+export const setupHint = (action: string, repoFix: string, layout: DataLayout = DATA_LAYOUT): string =>
+  layout.plugin ? `Escribe /claudoice:setup para ${action}` : repoFix;
 
 /** Ruta de un script de scripts/. */
 export const scriptPath = (name: string): string => join(PACKAGE_ROOT, 'scripts', name);

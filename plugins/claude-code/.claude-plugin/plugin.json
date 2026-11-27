@@ -1,11 +1,20 @@
 {
   "name": "claudoice",
-  "version": "0.1.0",
-  "description": "Conversa por voz con Claude Code: escucha con Whisper local y responde con ElevenLabs, Kokoro, F5-TTS o la voz de macOS. Tras instalarlo, pide a Claude que configure Claudoice (/claudoice:setup).",
+  "version": "0.2.0",
+  "description": "Conversa por voz con Claude Code: escucha con Whisper local y responde con ElevenLabs, Kokoro, F5-TTS o la voz de macOS. Tras instalarlo, escribe /claudoice:setup: instala y configura lo que falta.",
   "author": {
     "name": "ZapatoProgramming"
   },
   "homepage": "https://github.com/ZapatoProgramming/claudoice",
   "repository": "https://github.com/ZapatoProgramming/claudoice",
-  "keywords": ["voice", "voz", "speech-to-text", "text-to-speech", "whisper", "elevenlabs", "kokoro", "mcp"]
+  "keywords": [
+    "voice",
+    "voz",
+    "speech-to-text",
+    "text-to-speech",
+    "whisper",
+    "elevenlabs",
+    "kokoro",
+    "mcp"
+  ]
 }

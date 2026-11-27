@@ -90,6 +90,7 @@ export {
   DEFAULT_IDLE_CHECK_MS,
   DEFAULT_LOCK_CHECK_MS,
   createVoiceSession,
+  type DisposableVoiceSession,
   type OwnerInfo,
   type InputMode,
   type InputPaused,
@@ -100,6 +101,7 @@ export {
   type VoiceSession,
   type VoiceSessionOptions,
 } from './core/voice-session.js';
+export { createReloadableSession, type ReloadableSessionOptions } from './core/reloadable-session.js';
 
 // Registro de proveedores
 export {
@@ -223,6 +225,7 @@ export {
   findPackageRoot,
   resolveDataLayout,
   scriptPath,
+  setupHint,
   venvInstallHint,
   type DataLayout,
 } from './adapters/shared/paths.js';

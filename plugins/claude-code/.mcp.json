@@ -1,8 +1,8 @@
 {
   "mcpServers": {
     "claudoice": {
-      "command": "node",
-      "args": ["${CLAUDE_PLUGIN_ROOT}/server/claudoice.mjs"],
+      "command": "sh",
+      "args": ["${CLAUDE_PLUGIN_ROOT}/server/run-node.sh", "${CLAUDE_PLUGIN_ROOT}/server/claudoice.mjs"],
       "env": {
         "CLAUDOICE_AGENT": "claude-code",
         "CLAUDOICE_DATA_DIR": "${CLAUDE_PLUGIN_DATA}"

@@ -4,7 +4,7 @@ import { defineProvider, readEnv } from '../registry.js';
 import { fileChildRegistry } from '../shared/child-registry.js';
 import { LOCAL_HOST, launchLocalServer, type LaunchLocalServerDeps, type LocalServer } from '../shared/local-server.js';
 import { localServerTts } from '../shared/local-tts.js';
-import { PROJECT_PYTHON, scriptPath, venvInstallHint } from '../shared/paths.js';
+import { PROJECT_PYTHON, scriptPath, setupHint, venvInstallHint } from '../shared/paths.js';
 
 /** El .venv de los datos del usuario, donde se instalan kokoro y soundfile. */
 export const DEFAULT_KOKORO_PYTHON = PROJECT_PYTHON;
@@ -66,7 +66,7 @@ export function launchKokoroServer(config: KokoroConfig, deps: LaunchLocalServer
     {
       name: 'kokoro-server',
       binary: config.python,
-      installHint: `Crea el entorno con: ${venvInstallHint('kokoro soundfile')}, o indica otro intérprete en KOKORO_PYTHON.`,
+      installHint: `${setupHint('instalarlo', `Crea el entorno con: ${venvInstallHint('kokoro soundfile')}`)}, o indica otro intérprete en KOKORO_PYTHON.`,
       startupTimeoutMs: KOKORO_STARTUP_TIMEOUT_MS,
       args: (port) => [
         KOKORO_SERVER_SCRIPT,

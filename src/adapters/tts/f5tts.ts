@@ -6,7 +6,7 @@ import { defineProvider, readEnv } from '../registry.js';
 import { fileChildRegistry } from '../shared/child-registry.js';
 import { LOCAL_HOST, launchLocalServer, type LaunchLocalServerDeps, type LocalServer } from '../shared/local-server.js';
 import { localServerTts } from '../shared/local-tts.js';
-import { DATA_LAYOUT, PROJECT_PYTHON, fileExists, scriptPath, venvInstallHint } from '../shared/paths.js';
+import { DATA_LAYOUT, PROJECT_PYTHON, fileExists, scriptPath, setupHint, venvInstallHint } from '../shared/paths.js';
 
 /** El .venv de los datos del usuario, donde se instala f5-tts. */
 export const DEFAULT_F5TTS_PYTHON = PROJECT_PYTHON;
@@ -103,7 +103,7 @@ export function launchF5ttsServer(config: F5ttsConfig, deps: LaunchLocalServerDe
     {
       name: 'f5tts-server',
       binary: config.python,
-      installHint: `Crea el entorno con: ${venvInstallHint('f5-tts soundfile')}, o indica otro intérprete en F5TTS_PYTHON.`,
+      installHint: `${setupHint('instalarlo', `Crea el entorno con: ${venvInstallHint('f5-tts soundfile')}`)}, o indica otro intérprete en F5TTS_PYTHON.`,
       startupTimeoutMs: F5TTS_STARTUP_TIMEOUT_MS,
       args: (port) => [
         F5TTS_SERVER_SCRIPT,

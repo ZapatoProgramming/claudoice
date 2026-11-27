@@ -1,6 +1,6 @@
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { findPackageRoot, resolveDataLayout } from '../../src/adapters/shared/paths.js';
+import { findPackageRoot, resolveDataLayout, setupHint } from '../../src/adapters/shared/paths.js';
 
 describe('findPackageRoot', () => {
   const withPackageJsonIn = (...dirs: string[]) => (path: string) => dirs.some((dir) => path === join(dir, 'package.json'));
@@ -22,6 +22,7 @@ describe('findPackageRoot', () => {
 describe('resolveDataLayout', () => {
   it('sin CLAUDOICE_DATA_DIR usa el layout del repo', () => {
     expect(resolveDataLayout({}, '/repo')).toEqual({
+      plugin: false,
       root: '/repo',
       envFile: '/repo/.env',
       venv: '/repo/.venv',
@@ -32,6 +33,7 @@ describe('resolveDataLayout', () => {
   it('con CLAUDOICE_DATA_DIR guarda .env, .venv y voces en esa carpeta', () => {
     const data = '/Users/u/.claude/plugins/data/claudoice-claudoice';
     expect(resolveDataLayout({ CLAUDOICE_DATA_DIR: data }, '/cache/server')).toEqual({
+      plugin: true,
       root: data,
       envFile: join(data, '.env'),
       venv: join(data, '.venv'),
@@ -41,6 +43,19 @@ describe('resolveDataLayout', () => {
 
   it('ignora una variable vacía o que el host no sustituyó', () => {
     expect(resolveDataLayout({ CLAUDOICE_DATA_DIR: '  ' }, '/repo').root).toBe('/repo');
-    expect(resolveDataLayout({ CLAUDOICE_DATA_DIR: '${CLAUDE_PLUGIN_DATA}' }, '/repo').root).toBe('/repo');
+    expect(resolveDataLayout({ CLAUDOICE_DATA_DIR: '${CLAUDE_PLUGIN_DATA}' }, '/repo').plugin).toBe(false);
+  });
+});
+
+describe('setupHint', () => {
+  const repoFix = 'Descárgalo con: npm run download-model';
+
+  it('en el plugin remite a /claudoice:setup, porque no hay repo ni npm', () => {
+    const plugin = resolveDataLayout({ CLAUDOICE_DATA_DIR: '/data' }, '/cache/server');
+    expect(setupHint('descargarlo', repoFix, plugin)).toBe('Escribe /claudoice:setup para descargarlo');
+  });
+
+  it('desde el código da el comando del repo', () => {
+    expect(setupHint('descargarlo', repoFix, resolveDataLayout({}, '/repo'))).toBe(repoFix);
   });
 });

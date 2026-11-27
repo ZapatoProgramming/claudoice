@@ -60,6 +60,15 @@ export interface VoiceSession {
   ask(request: AskRequest & TypedInputRequest): Promise<AskResult | Paused | InputPaused | Typed>;
 }
 
+/** La sesión que compone el host, que puede desecharla para sustituirla por otra (p. ej., al cambiar la configuración). */
+export interface DisposableVoiceSession extends VoiceSession {
+  /**
+   * Cierra el micrófono, cancela los temporizadores y libera los recursos al momento, sin esperar al margen de
+   * `releaseDelayMs`. No suelta la reserva: la sesión que la sustituye la comparte. Sin operaciones en curso.
+   */
+  dispose(): Promise<void>;
+}
+
 export interface VoiceSessionOptions {
   readonly lock: SessionLock;
   readonly listen: Listen;
@@ -89,7 +98,7 @@ export interface VoiceSessionOptions {
  * Caso de uso: solo un chat usa la voz a la vez.
  * Cada operación reserva la voz (si está libre) y se corta en cuanto otro chat se la quita.
  */
-export function createVoiceSession(options: VoiceSessionOptions): VoiceSession {
+export function createVoiceSession(options: VoiceSessionOptions): DisposableVoiceSession {
   const checkIntervalMs = options.checkIntervalMs ?? DEFAULT_LOCK_CHECK_MS;
   const releaseDelayMs = options.releaseDelayMs ?? 0;
   const idleCheckIntervalMs = options.idleCheckIntervalMs ?? DEFAULT_IDLE_CHECK_MS;
@@ -313,6 +322,11 @@ export function createVoiceSession(options: VoiceSessionOptions): VoiceSession {
       await options.listen.close?.();
       await lock.release();
       await releaseResourcesLater();
+    },
+
+    async dispose() {
+      await options.listen.close?.();
+      await releaseResources();
     },
 
     setInputMode,

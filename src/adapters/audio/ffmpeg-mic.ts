@@ -2,6 +2,7 @@ import { spawn } from 'node:child_process';
 import { PCM_SAMPLE_RATE } from '../../core/audio.js';
 import { VoiceError, throwIfAborted } from '../../core/errors.js';
 import type { AudioSource } from '../../core/ports.js';
+import { setupHint } from '../shared/paths.js';
 
 /**
  * ":default" delega la elección en macOS: el micrófono que el usuario tiene puesto en Ajustes del Sistema.
@@ -73,9 +74,11 @@ export function ffmpegMic(config: FfmpegMicConfig = {}, deps: FfmpegMicDeps = {}
         const code = await exited;
         throwIfAborted(signal);
         if (spawnError?.code === 'ENOENT') {
-          throw new VoiceError('MIC_UNAVAILABLE', `No encuentro "${binary}". Instálalo con: brew install ffmpeg`, {
-            cause: spawnError,
-          });
+          throw new VoiceError(
+            'MIC_UNAVAILABLE',
+            `No encuentro "${binary}". ${setupHint('instalarlo', 'Instálalo con: brew install ffmpeg')}`,
+            { cause: spawnError },
+          );
         }
         throw new VoiceError(
           'MIC_UNAVAILABLE',

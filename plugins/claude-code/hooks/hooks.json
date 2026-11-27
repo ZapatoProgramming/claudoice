@@ -6,7 +6,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "node \"${CLAUDE_PLUGIN_ROOT}/server/pre-tool.mjs\""
+            "command": "sh \"${CLAUDE_PLUGIN_ROOT}/server/run-node.sh\" \"${CLAUDE_PLUGIN_ROOT}/server/pre-tool.mjs\""
           }
         ]
       }
@@ -17,7 +17,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "node \"${CLAUDE_PLUGIN_ROOT}/server/echo.mjs\""
+            "command": "sh \"${CLAUDE_PLUGIN_ROOT}/server/run-node.sh\" \"${CLAUDE_PLUGIN_ROOT}/server/echo.mjs\""
           }
         ]
       }

@@ -6,7 +6,7 @@ import type { SpeechToText } from '../../core/ports.js';
 import { defineProvider, readEnv } from '../registry.js';
 import { fileChildRegistry } from '../shared/child-registry.js';
 import { LOCAL_HOST, launchLocalServer, type LaunchLocalServerDeps, type LocalServer } from '../shared/local-server.js';
-import { fileExists } from '../shared/paths.js';
+import { fileExists, setupHint } from '../shared/paths.js';
 import { replyErrorDetail, replyJson, residentServer } from '../shared/resident-server.js';
 
 export const DEFAULT_WHISPER_MODEL = join(homedir(), '.cache', 'claudoice', 'ggml-large-v3-turbo.bin');
@@ -58,7 +58,7 @@ export function whisperCppStt(config: WhisperCppConfig, deps: WhisperCppDeps = {
       if (!(await exists(config.model))) {
         throw new VoiceError(
           'MODEL_MISSING',
-          `No encuentro el modelo de Whisper en ${config.model}. Descárgalo con: npm run download-model`,
+          `No encuentro el modelo de Whisper en ${config.model}. ${downloadHint()}`,
         );
       }
       return launch({ ...config, vadModel: await resolveVadModel(config.vadModel, exists) });
@@ -111,7 +111,7 @@ export function launchWhisperServer(
     {
       name: 'whisper-server',
       binary: config.binary,
-      installHint: 'Instálalo con: brew install whisper-cpp',
+      installHint: setupHint('instalarlo', 'Instálalo con: brew install whisper-cpp'),
       startupTimeoutMs: WHISPER_STARTUP_TIMEOUT_MS,
       args: (port) => {
         // --suppress-nst evita que rellene el ruido con texto. Decodificación greedy (la de por defecto): en frases
@@ -139,8 +139,12 @@ async function resolveVadModel(
   if (await exists(configured)) return configured;
   throw new VoiceError(
     'MODEL_MISSING',
-    `No encuentro el modelo de VAD en ${configured}. Descárgalo con: npm run download-model`,
+    `No encuentro el modelo de VAD en ${configured}. ${downloadHint()}`,
   );
+}
+
+function downloadHint(): string {
+  return setupHint('descargarlo', 'Descárgalo con: npm run download-model');
 }
 
 export const whisperCpp = defineProvider({

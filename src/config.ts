@@ -1,4 +1,5 @@
-import { existsSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
+import { parseEnv } from 'node:util';
 import { z } from 'zod';
 import { MACOS_TINK } from './adapters/audio/afplay-player.js';
 import { DEFAULT_MIC_DEVICE } from './adapters/audio/ffmpeg-mic.js';
@@ -6,11 +7,40 @@ import { readEnv, type Env } from './adapters/registry.js';
 import { DATA_LAYOUT } from './adapters/shared/paths.js';
 import { VoiceError } from './core/errors.js';
 
-/** El .env de la raíz del repo o, en el plugin de Claude Code, el de su carpeta de datos. El proceso puede arrancar con cualquier cwd. */
-export function loadDotEnv(path: string = DATA_LAYOUT.envFile): boolean {
-  if (!existsSync(path)) return false;
-  process.loadEnvFile(path);
-  return true;
+export interface DotEnv {
+  /**
+   * Aplica el .env al entorno si cambió desde la última llamada (la primera siempre lo aplica) y dice si cambió.
+   * Quita lo que puso un .env anterior y ya no está. Lo que el entorno tenía al crearse (el shell, la configuración
+   * del host) tiene prioridad y no se toca, igual que con `process.loadEnvFile`.
+   */
+  refresh(): boolean;
+}
+
+/**
+ * El .env de la raíz del repo o, en el plugin de Claude Code, el de su carpeta de datos. El proceso puede arrancar con
+ * cualquier cwd. Se relee al empezar cada conversación: lo que escribe /claudoice:setup vale sin reiniciar el servidor.
+ */
+export function createDotEnv(path: string = DATA_LAYOUT.envFile, env: Record<string, string | undefined> = process.env): DotEnv {
+  const inherited = new Set(Object.keys(env));
+  let applied: string[] = [];
+  // undefined: aún no se leyó; null: no hay .env.
+  let last: string | null | undefined;
+
+  return {
+    refresh() {
+      const content = existsSync(path) ? readFileSync(path, 'utf8') : null;
+      if (content === last) return false;
+      last = content;
+      for (const key of applied) delete env[key];
+      applied = [];
+      for (const [key, value] of Object.entries(content === null ? {} : parseEnv(content))) {
+        if (inherited.has(key)) continue;
+        env[key] = value;
+        applied.push(key);
+      }
+      return true;
+    },
+  };
 }
 
 export interface AppConfig {

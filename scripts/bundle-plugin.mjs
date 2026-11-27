@@ -18,6 +18,8 @@ const entries = {
 };
 // Solo lo que el plugin ejecuta. Nunca src/voices_references: son voces de personas reales.
 const assets = {
+  // .mcp.json y los hooks lanzan Node con él: encuentra el de Homebrew aunque no esté en el PATH de Claude Code.
+  'run-node.sh': join(root, 'scripts', 'run-node.sh'),
   'scripts/local_tts_server.py': join(root, 'scripts', 'local_tts_server.py'),
   'scripts/kokoro-server.py': join(root, 'scripts', 'kokoro-server.py'),
   'scripts/f5tts-server.py': join(root, 'scripts', 'f5tts-server.py'),
