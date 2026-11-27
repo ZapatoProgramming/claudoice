@@ -128,10 +128,13 @@ export function createVoiceMcpServer(session: VoiceSession, options: VoiceMcpSer
         'o {"status":"busy","owner":{"label":"…","activeForMinutes":4}} si otro chat la está usando. ' +
         'En ese caso pregunta al usuario por texto si quiere pausarla allí y, si acepta, vuelve a llamar con takeover: true. ' +
         'Si "started" trae "chooseMicrophone":{"available":[…],"last":"…"}, hay varios micrófonos: ' +
-        'pregunta por texto cuál usar y llama a set_microphone antes de escuchar.',
+        'pregunta por texto cuál usar y llama a set_microphone antes de escuchar. ' +
+        'Pasa input: "voice" si el usuario va a hablar o input: "text" si va a escribir: con "text" no hay ' +
+        'chooseMicrophone, no uses listen ni ask y responde con speak.',
       inputSchema: startVoiceInputShape,
     },
-    async ({ takeover }) => toToolResult(async () => JSON.stringify(await session.start({ takeover }))),
+    async ({ takeover, input }) =>
+      toToolResult(async () => JSON.stringify(await session.start({ takeover, ...(input ? { input } : {}) }))),
   );
 
   server.registerTool(
@@ -168,7 +171,9 @@ export function createVoiceMcpServer(session: VoiceSession, options: VoiceMcpSer
         'Abre el micrófono, espera a que el usuario hable y termine (pausa de ~2 s) y devuelve JSON: ' +
         '{"status":"ok","text":"…"} con lo que dijo, {"status":"no_speech"} si nadie habló, ' +
         '{"status":"exit","text":"…"} si pidió terminar, ' +
-        (hostInputControl ? '{"status":"input_paused"} si el host detectó texto, ' : '') +
+        (hostInputControl
+          ? '{"status":"input_paused"} si el host detectó texto o en modo escritura, '
+          : '{"status":"input_paused"} en modo escritura (start_voice con input: "text"): no vuelvas a escuchar, ') +
         '{"status":"typed"} si el usuario envió un mensaje escrito (te llega aparte: atiéndelo como si lo hubiera dicho), ' +
         '{"status":"choose_microphone","available":[…],"lost":"…"} si no hay micrófono elegido o el elegido se desconectó ' +
         '(pregunta por texto cuál usar y llama a set_microphone), o {"status":"paused"} si otro chat tomó la voz.',
@@ -188,7 +193,8 @@ export function createVoiceMcpServer(session: VoiceSession, options: VoiceMcpSer
       title: 'Hablar al usuario',
       description:
         'Dice el texto en voz alta y espera a que termine de sonar. Úsalo con la versión hablada y breve ' +
-        'de tu respuesta: 1–3 frases en texto plano. Al terminar deja el micrófono escuchando (salvo listenAfter: false): ' +
+        'de tu respuesta: 1–3 frases en texto plano. Al terminar deja el micrófono escuchando ' +
+        '(salvo listenAfter: false o en modo escritura): ' +
         'lo que el usuario diga desde entonces lo recoge la siguiente llamada a listen. ' +
         'Devuelve {"status":"ok"} o {"status":"paused"} si otro chat tomó la voz.',
       inputSchema: speakInputShape,
@@ -208,6 +214,7 @@ export function createVoiceMcpServer(session: VoiceSession, options: VoiceMcpSer
         'con una única opción (interpreta el texto o confirma); {"status":"no_answer"}; ' +
         '{"status":"exit","text":"…"} si pidió terminar; {"status":"typed"} si respondió por escrito ' +
         '(el mensaje te llega aparte); {"status":"choose_microphone",…} como en listen; ' +
+        '{"status":"input_paused"} en modo escritura, donde no se escucha (pregunta por texto); ' +
         'o {"status":"paused"} si otro chat tomó la voz. ' +
         'Úsalo en lugar de un selector de la terminal durante la conversación por voz.',
       inputSchema: { ...askInputShape, ...typedInputShape },

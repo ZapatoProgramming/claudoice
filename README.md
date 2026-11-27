@@ -1,6 +1,6 @@
 # Claudoice
 
-Conversa por voz con Claude Code. Escribe `/claudoice:converse` y:
+Conversa por voz con Claude Code. Escribe `/claudoice:converse`, elige **Hablar** y:
 
 1. El micrófono se abre, mide el ruido de la sala y suena un *tink*: ya te está escuchando. Habla todo lo que quieras; el *tink* no entra en la grabación.
 2. Cuando haces una pausa de unos 2 segundos, se corta la grabación.
@@ -8,7 +8,9 @@ Conversa por voz con Claude Code. Escribe `/claudoice:converse` y:
 4. Claude responde de forma **breve** y te lo dice con la voz de ElevenLabs.
 5. En cuanto termina de hablar, el micrófono se vuelve a abrir.
 
-Di **"salir"** o **"adiós"** para terminar (Esc siempre funciona). Si quieres una respuesta extensa, pídela: "dame más detalle".
+Di **"salir"** o **"adiós"** para terminar (Esc siempre funciona). Si quieres una respuesta extensa, pídela: "dame más detalle". Mientras hablas también puedes escribir: Claude atiende el mensaje igual.
+
+**Escribir y oír:** si hay mucho ruido pero llevas audífonos, elige **Escribir**. Tú escribes y Claude te responde en voz; no se abre el micrófono ni se carga Whisper. Si a mitad de la conversación puedes hablar, díselo por escrito ("ya puedo hablar") y vuelve a escucharte; al revés, "voy a escribir".
 
 Cuando Claude necesita que decidas algo, te lee la pregunta con opciones numeradas ("Uno, Whisper local: gratis. Dos, ElevenLabs…"). Contesta como quieras: "la dos", "la primera", "la de ElevenLabs", "repite" o una respuesta libre.
 

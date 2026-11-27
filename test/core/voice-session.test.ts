@@ -27,6 +27,7 @@ function setup(
     speak?: Speak;
     ask?: Ask;
     resources?: { a?: readonly VoiceResource[]; b?: readonly VoiceResource[] };
+    inputResources?: { a?: readonly VoiceResource[]; b?: readonly VoiceResource[] };
     releaseDelayMs?: number;
     idleReleaseMs?: number;
   } = {},
@@ -36,11 +37,12 @@ function setup(
   const hub = createMemoryLockHub(now);
   const calls: string[] = [];
 
-  const sessionFor = (lock: SessionLock, resources?: readonly VoiceResource[]) =>
+  const sessionFor = (lock: SessionLock, resources?: readonly VoiceResource[], inputResources?: readonly VoiceResource[]) =>
     createVoiceSession({
       lock,
       now,
       resources,
+      inputResources,
       checkIntervalMs: 5,
       releaseDelayMs: overrides.releaseDelayMs,
       idleReleaseMs: overrides.idleReleaseMs,
@@ -66,8 +68,8 @@ function setup(
 
   return {
     calls,
-    a: sessionFor(hub.lockFor('Proyecto A'), overrides.resources?.a),
-    b: sessionFor(hub.lockFor('Proyecto B'), overrides.resources?.b),
+    a: sessionFor(hub.lockFor('Proyecto A'), overrides.resources?.a, overrides.inputResources?.a),
+    b: sessionFor(hub.lockFor('Proyecto B'), overrides.resources?.b, overrides.inputResources?.b),
     advance: (ms: number) => {
       clock += ms;
     },
@@ -335,6 +337,39 @@ describe('createVoiceSession', () => {
       return { ...session, log };
     }
 
+    it('en modo texto, start no abre el micrófono y speak no lo arma', async () => {
+      const { a, log } = setupArmable();
+
+      await expect(a.start({ input: 'text' })).resolves.toEqual({ status: 'started' });
+      await expect(a.speak({ text: 'Hola' })).resolves.toEqual({ status: 'ok' });
+
+      expect(log).toContain('speak');
+      expect(log).not.toContain('open');
+      expect(log).not.toContain('arm');
+      await expect(a.listen()).resolves.toEqual({ status: 'input_paused' });
+    });
+
+    it('start sin input conserva el modo texto', async () => {
+      const { a, log } = setupArmable();
+      await a.start({ input: 'text' });
+
+      await a.start();
+
+      expect(log).not.toContain('open');
+      await expect(a.listen()).resolves.toEqual({ status: 'input_paused' });
+    });
+
+    it('si otro chat tiene la voz, start con input text no cambia el modo', async () => {
+      const { a, b, log } = setupArmable();
+      await a.start();
+      await expect(b.start({ input: 'text' })).resolves.toMatchObject({ status: 'busy' });
+      await a.end();
+
+      await b.start();
+
+      expect(log).toEqual(['open', 'close', 'open']);
+    });
+
     it('start abre el micrófono, salvo si otro chat tiene la voz', async () => {
       const { a, b, log } = setupArmable();
 
@@ -451,6 +486,62 @@ describe('createVoiceSession', () => {
       const { a } = setup({ resources: { a: [whisper] } });
 
       await expect(a.start()).resolves.toEqual({ status: 'started' });
+      expect(whisper.warmUp).toHaveBeenCalledTimes(1);
+    });
+
+    it('en voz, start prepara también los de entrada', async () => {
+      const tts = fakeResource();
+      const whisper = fakeResource();
+      const { a } = setup({ resources: { a: [tts] }, inputResources: { a: [whisper] } });
+
+      await a.start();
+
+      expect(tts.warmUp).toHaveBeenCalledTimes(1);
+      expect(whisper.warmUp).toHaveBeenCalledTimes(1);
+    });
+
+    it('en modo texto, start prepara la voz pero no el STT', async () => {
+      const tts = fakeResource();
+      const whisper = fakeResource();
+      const { a } = setup({ resources: { a: [tts] }, inputResources: { a: [whisper] } });
+
+      await a.start({ input: 'text' });
+
+      expect(tts.warmUp).toHaveBeenCalledTimes(1);
+      expect(whisper.warmUp).not.toHaveBeenCalled();
+    });
+
+    it('si el host pasó a texto, start sin input prepara también los de entrada', async () => {
+      const tts = fakeResource();
+      const whisper = fakeResource();
+      const { a } = setup({ resources: { a: [tts] }, inputResources: { a: [whisper] } });
+      await a.setInputMode('text');
+
+      await a.start();
+
+      expect(whisper.warmUp).toHaveBeenCalledTimes(1);
+    });
+
+    it('al pasar de voz a texto, start libera los de entrada y conserva la voz', async () => {
+      const tts = fakeResource();
+      const whisper = fakeResource();
+      const { a } = setup({ resources: { a: [tts] }, inputResources: { a: [whisper] } });
+      await a.start();
+
+      await a.start({ input: 'text' });
+
+      expect(whisper.release).toHaveBeenCalledTimes(1);
+      expect(tts.release).not.toHaveBeenCalled();
+    });
+
+    it('al volver a voz, start prepara también el STT', async () => {
+      const tts = fakeResource();
+      const whisper = fakeResource();
+      const { a } = setup({ resources: { a: [tts] }, inputResources: { a: [whisper] } });
+      await a.start({ input: 'text' });
+
+      await a.start({ input: 'voice' });
+
       expect(whisper.warmUp).toHaveBeenCalledTimes(1);
     });
 
@@ -589,6 +680,21 @@ describe('createVoiceSession', () => {
         await wait(80);
 
         expect(whisper.release).toHaveBeenCalledTimes(1);
+      });
+
+      it('en modo texto, tras liberarlos por inactividad, speak vuelve a preparar solo la voz', async () => {
+        const tts = fakeResource();
+        const whisper = fakeResource();
+        const { a } = setup({ resources: { a: [tts] }, inputResources: { a: [whisper] }, idleReleaseMs: 30 });
+        await a.start({ input: 'text' });
+
+        await wait(80);
+        expect(tts.release).toHaveBeenCalledTimes(1);
+        expect(whisper.release).toHaveBeenCalledTimes(1);
+        await a.speak({ text: 'Hola' });
+
+        expect(tts.warmUp).toHaveBeenCalledTimes(2);
+        expect(whisper.warmUp).not.toHaveBeenCalled();
       });
 
       it('cada operación reinicia el plazo', async () => {
@@ -777,6 +883,53 @@ describe('createVoiceSession', () => {
         chooseMicrophone: { available: ['MacBook Air', 'AirPods'] },
       });
       expect(log).toEqual([]);
+    });
+
+    it('en modo texto, start no pregunta por el micrófono ni abre ninguno', async () => {
+      const { session, log } = setupMicrophones(['MacBook Air', 'AirPods']);
+
+      await expect(session.start({ input: 'text' })).resolves.toEqual({ status: 'started' });
+      expect(log).toEqual(['close']);
+    });
+
+    it('si el host pasó a texto, start sin input sigue preguntando por el micrófono', async () => {
+      const { session, log } = setupMicrophones(['MacBook Air', 'AirPods']);
+      await session.setInputMode('text');
+
+      await expect(session.start()).resolves.toEqual({
+        status: 'started',
+        chooseMicrophone: { available: ['MacBook Air', 'AirPods'] },
+      });
+      expect(log).toEqual(['close']);
+    });
+
+    it('tras end, start sin input vuelve a la voz y pide micrófono', async () => {
+      const { session } = setupMicrophones(['MacBook Air', 'AirPods']);
+      await session.start({ input: 'text' });
+      await session.end();
+
+      await expect(session.start()).resolves.toEqual({
+        status: 'started',
+        chooseMicrophone: { available: ['MacBook Air', 'AirPods'] },
+      });
+    });
+
+    it('al volver a voz con varios micrófonos, start pide elegir uno', async () => {
+      const { session } = setupMicrophones(['MacBook Air', 'AirPods']);
+      await session.start({ input: 'text' });
+
+      await expect(session.start({ input: 'voice' })).resolves.toEqual({
+        status: 'started',
+        chooseMicrophone: { available: ['MacBook Air', 'AirPods'] },
+      });
+    });
+
+    it('al volver a voz con un solo micrófono, start lo abre', async () => {
+      const { session, log } = setupMicrophones(['MacBook Air']);
+      await session.start({ input: 'text' });
+
+      await expect(session.start({ input: 'voice' })).resolves.toEqual({ status: 'started' });
+      expect(log.at(-1)).toBe('open MacBook Air');
     });
 
     it('start con un solo micrófono lo usa sin preguntar', async () => {

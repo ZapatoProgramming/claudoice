@@ -96,7 +96,9 @@ async function main(): Promise<void> {
       ask: createAsk({ listen, speak }),
       // Lo costoso de los proveedores (el modelo de Whisper) vive mientras este chat tiene la voz
       // y un margen después por si se retoma; otro chat que tome la voz lo libera al momento.
-      resources: [stt, tts],
+      resources: [tts],
+      // Whisper solo hace falta para escuchar: si el usuario escribe, no se carga.
+      inputResources: [stt],
       releaseDelayMs: config.keepWarmMs,
       // Si la conversación se abandona sin end_voice (Esc), el modelo se descarga igualmente. Nunca antes de que caduque
       // el micrófono: con CLAUDOICE_KEEP_WARM_MINUTES=0 se recargaría entre una frase y la siguiente.

@@ -54,6 +54,13 @@ export const startVoiceInputShape = {
     .boolean()
     .optional()
     .describe('true para pausar la conversación por voz de otro chat y usarla aquí. Solo después de confirmarlo con el usuario.'),
+  input: z
+    .enum(['voice', 'text'])
+    .optional()
+    .describe(
+      'text si el usuario va a escribir en lugar de hablar: no se pregunta por el micrófono ni se abre, y speak sigue ' +
+        'disponible. voice vuelve a escucharle. Sin él, el modo no cambia.',
+    ),
 };
 
 export const askInputShape = {

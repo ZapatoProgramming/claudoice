@@ -170,6 +170,42 @@ describe('createReloadableSession', () => {
     expect(log.slice(log.indexOf('build s2'))).toEqual(['build s2', 's1.dispose', 's2.mode:text', 's2.start']);
   });
 
+  it('pasa a la sesión nueva el modo de entrada elegido al empezar', async () => {
+    const { reloadable, log, sessions, edit } = setup();
+    await reloadable.start({ input: 'text' });
+    expect(sessions[0].start).toHaveBeenCalledWith({ input: 'text' });
+
+    edit();
+    await reloadable.start();
+
+    expect(log.slice(log.indexOf('build s2'))).toEqual(['build s2', 's1.dispose', 's2.start']);
+    expect(sessions[1].start).toHaveBeenCalledWith({ input: 'text' });
+  });
+
+  it('tras end, la sesión nueva no hereda el modo elegido al empezar', async () => {
+    const { reloadable, sessions, edit } = setup();
+    await reloadable.start({ input: 'text' });
+    await reloadable.end();
+
+    edit();
+    await reloadable.start();
+
+    expect(sessions[1].start).not.toHaveBeenCalledWith(expect.objectContaining({ input: 'text' }));
+  });
+
+  it('si otro chat tiene la voz, el modo pedido al empezar no se guarda', async () => {
+    const { reloadable, log, sessions, edit } = setup();
+    await reloadable.start();
+    sessions[0].start.mockResolvedValueOnce({ status: 'busy', owner: { label: 'Otra sesión', activeForMinutes: 1 } });
+    await reloadable.start({ input: 'text' });
+
+    edit();
+    await reloadable.start();
+
+    expect(log.slice(log.indexOf('build s2'))).toEqual(['build s2', 's1.dispose', 's2.start']);
+    expect(sessions[1].start).not.toHaveBeenCalledWith(expect.objectContaining({ input: 'text' }));
+  });
+
   it('un fallo al soltar la sesión anterior no impide empezar la nueva', async () => {
     const { reloadable, sessions, edit } = setup();
     await reloadable.start();

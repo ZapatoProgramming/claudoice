@@ -64,7 +64,10 @@ describe('createVoiceServer', () => {
 
     const { tools } = await client.listTools();
     expect(tools.map((tool) => tool.name)).not.toContain('set_input_mode');
-    expect(tools.find((tool) => tool.name === 'listen')?.description).not.toContain('input_paused');
+    // Solo llega en modo escritura, que elige el modelo con start_voice.
+    expect(tools.find((tool) => tool.name === 'listen')?.description).toContain('input_paused');
+    expect(tools.find((tool) => tool.name === 'listen')?.description).toContain('input: "text"');
+    expect(tools.find((tool) => tool.name === 'ask')?.description).toContain('input_paused');
   });
 
   it('en OpenCode publica set_input_mode para alternar voz y texto', async () => {
@@ -122,6 +125,9 @@ describe('createVoiceServer', () => {
       owner: { label: 'Otra sesión', activeForMinutes: 2 },
     });
     expect(session.start).toHaveBeenCalledWith({ takeover: true });
+    expect(session.start.mock.calls[0]![0]).not.toHaveProperty('input');
+    await client.callTool({ name: 'start_voice', arguments: { input: 'text' } });
+    expect(session.start).toHaveBeenLastCalledWith(expect.objectContaining({ input: 'text' }));
     await client.callTool({ name: 'listen', arguments: { maxSeconds: 30 } });
     expect(session.listen).toHaveBeenCalledWith({ maxSeconds: 30, signal: expect.any(AbortSignal) });
     await client.callTool({ name: 'speak', arguments: { text: 'Hecho.', listenAfter: false } });
@@ -163,6 +169,30 @@ describe('createVoiceServer', () => {
       microphone: 'AirPods',
     });
     expect(jsonOf(await client.callTool({ name: 'listen', arguments: {} }))).toEqual({ status: 'ok', text: 'hola' });
+  });
+
+  it('con input text, start_voice no pide micrófono y no escucha', async () => {
+    const listen = vi.fn(okListen);
+    const microphone = createMicrophoneSelection({ list: async () => ['Micrófono del MacBook Air', 'AirPods'] });
+    const client = await connectServer(createVoiceServer({ listen, speak: okSpeak, microphone, lockCheckIntervalMs: 5 }));
+
+    expect(jsonOf(await client.callTool({ name: 'start_voice', arguments: { input: 'text' } }))).toEqual({
+      status: 'started',
+    });
+    expect(jsonOf(await client.callTool({ name: 'speak', arguments: { text: 'Hecho.' } }))).toEqual({ status: 'ok' });
+    expect(jsonOf(await client.callTool({ name: 'listen', arguments: {} }))).toEqual({ status: 'input_paused' });
+    expect(listen).not.toHaveBeenCalled();
+  });
+
+  it('start_voice rechaza un modo de entrada desconocido', async () => {
+    const client = await connect(okListen, okSpeak);
+
+    const outcome = await client
+      .callTool({ name: 'start_voice', arguments: { input: 'teclado' } })
+      .then((result) => result.isError === true)
+      .catch(() => true);
+
+    expect(outcome).toBe(true);
   });
 
   it('set_microphone sin selección de micrófono devuelve un error de configuración', async () => {

@@ -62,8 +62,18 @@ export interface SessionSpeakRequest extends SpeakRequest {
   readonly listenAfter?: boolean;
 }
 
+export interface StartOptions {
+  /** Pausa la conversación por voz de otro chat para usarla aquí. */
+  readonly takeover?: boolean;
+  /**
+   * `text`: el usuario escribe en lugar de hablar. No se pregunta por el micrófono ni se abre, y el STT no se prepara;
+   * `speak` sigue disponible. `voice` vuelve a escuchar. Sin él, el modo no cambia.
+   */
+  readonly input?: InputMode;
+}
+
 export interface VoiceSession {
-  start(options?: { readonly takeover?: boolean }): Promise<StartResult>;
+  start(options?: StartOptions): Promise<StartResult>;
   end(): Promise<void>;
   setInputMode(mode: InputMode): Promise<void>;
   listen(request?: ListenRequest & TypedInputRequest): Promise<ListenResult | Paused | InputPaused | Typed | ChooseMicrophone>;
@@ -89,6 +99,8 @@ export interface VoiceSessionOptions {
   readonly ask: Ask;
   /** Recursos de los proveedores que solo viven mientras este chat tiene la voz (p. ej. el modelo de Whisper). */
   readonly resources?: readonly VoiceResource[];
+  /** Recursos que solo hacen falta para escuchar (el STT): no se preparan en modo texto. Se liberan con el resto. */
+  readonly inputResources?: readonly VoiceResource[];
   /** Cada cuánto se comprueba, durante una operación, que la voz siga siendo de este chat. */
   readonly checkIntervalMs?: number;
   /**
@@ -121,7 +133,14 @@ export function createVoiceSession(options: VoiceSessionOptions): DisposableVoic
   const now = options.now ?? Date.now;
   const { lock, microphone } = options;
   const resources = options.resources ?? [];
+  const inputResources = options.inputResources ?? [];
+  const allResources = [...resources, ...inputResources];
   let inputMode: InputMode = 'voice';
+  /**
+   * El usuario eligió escribir al empezar (`start({ input: 'text' })`): ni micrófono ni STT hasta que vuelva a la voz
+   * o termine la conversación. Distinto del modo del host (`setInputMode`), que solo pausa la escucha mientras escribe.
+   */
+  let textOnly = false;
 
   /** El micrófono puede abrirse: se escucha por voz y ya se sabe cuál. */
   const micReady = () => inputMode === 'voice' && !microphone?.pending();
@@ -225,28 +244,35 @@ export function createVoiceSession(options: VoiceSessionOptions): DisposableVoic
   };
 
   // Sin esperar: el recurso termina de prepararse mientras Claude saluda. Si falla, el primer uso informa del error.
+  /** Los recursos de entrada están preparados (o preparándose). */
+  let inputWarm = false;
   const warmUpResources = () => {
     released = false;
     for (const resource of resources) resource.warmUp?.().catch(() => {});
+    // Si el usuario escribe, no se escucha: preparar el STT solo ocuparía memoria.
+    if (textOnly) return;
+    inputWarm = true;
+    for (const resource of inputResources) resource.warmUp?.().catch(() => {});
   };
   const releaseResources = async () => {
     keepResources();
     cancelIdleRelease();
     released = true;
-    await Promise.allSettled(resources.map((resource) => resource.release?.()));
+    inputWarm = false;
+    await Promise.allSettled(allResources.map((resource) => resource.release?.()));
   };
 
   /** Si la conversación se abandona sin `end`, el modelo no se queda en memoria mientras el chat siga abierto. */
   const releaseWhenIdle = () => {
     cancelIdleRelease();
-    if (idleReleaseMs <= 0 || resources.length === 0 || active > 0) return;
+    if (idleReleaseMs <= 0 || allResources.length === 0 || active > 0) return;
     idleTimer = setTimeout(() => void releaseResources(), idleReleaseMs);
   };
 
   /** Tras `end`: mantiene los recursos durante el margen por si la voz se retoma aquí, salvo que otro chat la tome. */
   const releaseResourcesLater = async () => {
     cancelIdleRelease();
-    if (releaseDelayMs <= 0 || resources.length === 0) return releaseResources();
+    if (releaseDelayMs <= 0 || allResources.length === 0) return releaseResources();
     keepResources();
 
     const timer = setTimeout(() => void releaseResources(), releaseDelayMs);
@@ -339,12 +365,25 @@ export function createVoiceSession(options: VoiceSessionOptions): DisposableVoic
   }
 
   return {
-    async start({ takeover = false } = {}) {
+    async start({ takeover = false, input } = {}) {
       const result = await lock.acquire({ takeover });
       if (result.status === 'busy') return { status: 'busy', owner: info(result.owner) };
+      // Antes de preparar los recursos: el modo decide si hace falta el STT.
+      if (input) {
+        textOnly = input === 'text';
+        await setInputMode(input);
+        // Al pasar de hablar a escribir, el STT deja de hacer falta.
+        if (textOnly && inputWarm) {
+          inputWarm = false;
+          await Promise.allSettled(inputResources.map((resource) => resource.release?.()));
+        }
+      }
       keepResources();
       warmUpResources();
       releaseWhenIdle();
+      const tookOver = result.previous ? { tookOverFrom: info(result.previous) } : {};
+      // El usuario escribe: ni se pregunta por el micrófono ni se abre.
+      if (textOnly) return { status: 'started', ...tookOver };
       const before = microphone?.chosen();
       const choice = await microphone?.begin().catch(() => undefined);
       // Si cambia el micrófono, lo que tenía abierto el anterior ya no vale.
@@ -354,12 +393,17 @@ export function createVoiceSession(options: VoiceSessionOptions): DisposableVoic
       if (micReady()) options.listen.open?.();
       return {
         status: 'started',
-        ...(result.previous ? { tookOverFrom: info(result.previous) } : {}),
+        ...tookOver,
         ...(choice ? { chooseMicrophone: choice } : {}),
       };
     },
 
     async end() {
+      // La siguiente conversación empieza en voz salvo que vuelva a pedir texto.
+      if (textOnly) {
+        textOnly = false;
+        await setInputMode('voice');
+      }
       await options.listen.close?.();
       await lock.release();
       await releaseResourcesLater();

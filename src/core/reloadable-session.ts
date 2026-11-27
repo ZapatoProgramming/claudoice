@@ -23,6 +23,8 @@ export function createReloadableSession(options: ReloadableSessionOptions): Voic
   let inFlight = 0;
   /** Lo eligió el host para esta conexión: sobrevive a la sesión que lo recibió. */
   let inputMode: InputMode = 'voice';
+  /** El modo que se pidió al empezar (`start({ input })`): la sesión nueva lo recibe en su propio `start`. Dura hasta `end`. */
+  let startInput: InputMode | undefined;
   /** Lo que tarda en soltarse la sesión anterior. Hasta entonces no empieza otra: no habría dos modelos cargados. */
   let disposing: Promise<void> = Promise.resolve();
 
@@ -62,17 +64,25 @@ export function createReloadableSession(options: ReloadableSessionOptions): Voic
     async start(startOptions) {
       // Sin esperas hasta asignar `disposing`: un segundo `start` simultáneo ve la sesión nueva y espera lo mismo.
       if (options.changed()) stale = true;
+      let rebuilt = false;
       if (stale && inFlight === 0) {
+        rebuilt = true;
         const previous = rebuild();
         disposing = previous ? previous.dispose().catch(() => {}) : Promise.resolve();
         if (inputMode === 'text') await current?.setInputMode('text');
       }
       await disposing;
-      return run((session) => session.start(startOptions));
+      // La sesión recompuesta no sabe que el usuario eligió escribir: se lo dice este mismo `start`.
+      const inherited = rebuilt && startInput && !startOptions?.input ? { ...startOptions, input: startInput } : startOptions;
+      const result = await run((session) => session.start(inherited));
+      // Si otro chat tiene la voz, el modo no cambió.
+      if (startOptions?.input && result.status === 'started') startInput = startOptions.input;
+      return result;
     },
 
     // Sin sesión no hay nada que terminar: tras un `start` fallido, `end` no repite el error.
     end: async () => {
+      startInput = undefined;
       if (current) await run((session) => session.end());
     },
 

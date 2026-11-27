@@ -24,6 +24,32 @@ describe('conversación compartida entre agentes', () => {
     expect(createServerInstructions(claudeCodeAgent)).toContain('no las dupliques');
   });
 
+  it('pregunta si el usuario va a hablar o a escribir y conversa por escrito sin micrófono', () => {
+    const command = createClaudeConverseCommand();
+    expect(command).toContain('¿Va a hablar o solo a escribir?');
+    expect(command.indexOf('## Modo de entrada')).toBeGreaterThan(-1);
+    expect(command.indexOf('## Modo de entrada')).toBeLessThan(command.indexOf('## Inicio'));
+    expect(command).toContain('input: "text"');
+    expect(command).toContain('## Cambiar de modo');
+
+    const written = command.slice(command.indexOf('## Bucle por escrito'), command.indexOf('## Cambiar de modo'));
+    expect(written).toContain('no llames a `listen` ni a `ask`');
+    expect(written).toContain('listenAfter: false');
+    expect(written).toContain('Termina el turno');
+    expect(written).toContain('end_voice');
+
+    // Ninguna regla devuelve al bucle de voz desde el bucle por escrito.
+    expect(command).toContain('`input_paused`');
+    expect(command).toContain('paso 2 del **Bucle por escrito**');
+    const greeting = command.slice(command.indexOf('## Saludo'), command.indexOf('## Bucle'));
+    expect(greeting).toContain('termina el turno');
+
+    const instructions = createServerInstructions(claudeCodeAgent);
+    expect(instructions).toContain('input: "text"');
+    expect(instructions).toContain('input: "voice"');
+    expect(instructions).not.toContain('La única excepción es el micrófono');
+  });
+
   it.each([genericAgent, opencodeAgent])('no promete hooks ni comandos de Claude Code en $id', (agent) => {
     const prompt = createConversationPrompt(agent);
     const instructions = createServerInstructions(agent);
