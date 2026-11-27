@@ -1,4 +1,3 @@
-import { join } from 'node:path';
 import { z } from 'zod';
 import { VoiceError } from '../../core/errors.js';
 import type { TextToSpeech } from '../../core/ports.js';
@@ -6,18 +5,24 @@ import { defineProvider, readEnv } from '../registry.js';
 import { fileChildRegistry } from '../shared/child-registry.js';
 import { LOCAL_HOST, launchLocalServer, type LaunchLocalServerDeps, type LocalServer } from '../shared/local-server.js';
 import { localServerTts } from '../shared/local-tts.js';
-import { DATA_LAYOUT, PROJECT_PYTHON, fileExists, scriptPath, setupHint, venvInstallHint } from '../shared/paths.js';
+import {
+  DEFAULT_REF_AUDIO,
+  DEFAULT_REF_TEXT,
+  PROJECT_PYTHON,
+  fileExists,
+  scriptPath,
+  setupHint,
+  venvInstallHint,
+} from '../shared/paths.js';
 
 /** El .venv de los datos del usuario, donde se instala f5-tts. */
 export const DEFAULT_F5TTS_PYTHON = PROJECT_PYTHON;
 export const F5TTS_SERVER_SCRIPT = scriptPath('f5tts-server.py');
 
-/** src/voices_references en el repo; voices/ en la carpeta de datos del plugin. */
-const VOICE_REFERENCES_DIR = DATA_LAYOUT.voicesDir;
-/** Audio de referencia de la voz que se clona (idealmente 5–12 s, una sola persona, sin música ni ruido). */
-export const DEFAULT_F5TTS_REF_AUDIO = join(VOICE_REFERENCES_DIR, 'ref_5s.wav');
+/** La voz que se clona: src/voices_references en el repo, voices/ en los datos del plugin. Cada quien pone la suya. */
+export const DEFAULT_F5TTS_REF_AUDIO = DEFAULT_REF_AUDIO;
 /** Transcripción exacta de ese audio. */
-export const DEFAULT_F5TTS_REF_TEXT = join(VOICE_REFERENCES_DIR, 'ref_5s.txt');
+export const DEFAULT_F5TTS_REF_TEXT = DEFAULT_REF_TEXT;
 /** Checkpoint de F5-TTS afinado en español. */
 export const DEFAULT_F5TTS_CHECKPOINT = 'hf://jpgallegoar/F5-Spanish/model_1250000.safetensors';
 export const DEFAULT_F5TTS_VOCAB = 'hf://jpgallegoar/F5-Spanish/vocab.txt';

@@ -59,7 +59,7 @@ Consecuencia: el núcleo se prueba con fakes en memoria y cualquier proveedor nu
 | Puerto | Responsabilidad | Implementaciones |
 |---|---|---|
 | `SpeechToText` | WAV PCM16 mono 16 kHz → texto crudo | `whisper-cpp` |
-| `TextToSpeech` | texto → `AudioClip` | `elevenlabs`, `macos-say`, `kokoro`, `f5tts` |
+| `TextToSpeech` | texto → `AudioClip` | `elevenlabs`, `macos-say`, `kokoro`, `f5tts`, `qwen3tts` |
 | `AudioSource` | micrófono → trozos PCM16 | `ffmpegMic` |
 | `AudioPlayer` | reproduce un `AudioClip` hasta el final | `afplayPlayer` |
 | `Cue` | señal de micrófono abierto | `afplayCue` |

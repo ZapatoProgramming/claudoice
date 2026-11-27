@@ -29,9 +29,16 @@ Con el plugin de Claude Code, `/claudoice:setup` instala todo esto por ti: solo 
 - macOS (usa `avfoundation` para el micrófono y `afplay` para el audio)
 - Node.js ≥ 22
 - `brew install ffmpeg whisper-cpp`
-- Una API key de ElevenLabs (o usa `CLAUDOICE_TTS=macos-say`, `kokoro` o `f5tts`, gratis)
+- Una API key de ElevenLabs (o usa `CLAUDOICE_TTS=macos-say`, `kokoro`, `f5tts` o `qwen3tts`, gratis)
 - Para `kokoro`: un `.venv` de Python 3.10–3.12 con `kokoro soundfile`, y `brew install espeak-ng`
 - Para `f5tts` (habla con la voz de un audio de referencia): un `.venv` de Python 3.12 con `f5-tts soundfile`
+- Para `qwen3tts` (también clona una voz, más natural; solo Mac con Apple Silicon): un `.venv` de Python 3.12 con `mlx-audio soundfile`
+
+### Clonar una voz (`f5tts`, `qwen3tts`)
+
+Claudoice **no trae ninguna voz de referencia**: cada quien usa la suya. Graba 5–12 s de tu voz (una sola persona, sin música ni ruido), guárdala como `voices/ref_5s.wav` en la carpeta de datos (o `src/voices_references/` en el repo) y escribe en `ref_5s.txt` lo que dices, palabra por palabra. Solo puedes usar la voz de otra persona si te ha dado permiso.
+
+Los audios de referencia no se suben nunca a git: `.gitignore` los excluye y el plugin empaquetado no los incluye.
 
 ## Instalación en Claude Code
 
@@ -135,7 +142,7 @@ El `.env` está en `~/.claude/plugins/data/claudoice-claudoice/` con el plugin i
 | `CLAUDOICE_AGENT` | `generic` (`claude-code` en el plugin) | Perfil del host: `generic`, `claude-code` u `opencode` |
 | `CLAUDOICE_PROJECT_DIR` | directorio del host o cwd | Proyecto que aparece en la reserva de voz; tiene prioridad sobre `CLAUDE_PROJECT_DIR`, que solo se lee con el perfil `claude-code` |
 | `CLAUDOICE_STT` | `whisper-cpp` | Proveedor de voz→texto |
-| `CLAUDOICE_TTS` | `elevenlabs` | Proveedor de texto→voz (`elevenlabs`, `macos-say`, `kokoro`, `f5tts`) |
+| `CLAUDOICE_TTS` | `elevenlabs` | Proveedor de texto→voz (`elevenlabs`, `macos-say`, `kokoro`, `f5tts`, `qwen3tts`) |
 | `CLAUDOICE_LANGUAGE` | `es` | Idioma para el STT |
 | `CLAUDOICE_SILENCE_MS` | `2000` | Silencio que da por terminada tu frase |
 | `CLAUDOICE_MIC_DEVICE` | `ask` | `ask`: si hay varios micrófonos, Claude pregunta cuál usar al empezar cada conversación (recomienda el de la anterior) y vuelve a preguntar si el elegido se desconecta. Para fijarlo sin preguntar, un dispositivo avfoundation: `:default` sigue al de Ajustes del Sistema; un nombre (`:Micrófono de MacBook Air`) o un índice (`:1`) lo fijan. Lista: `ffmpeg -f avfoundation -list_devices true -i ""` |
@@ -162,6 +169,12 @@ El `.env` está en `~/.claude/plugins/data/claudoice-claudoice/` con el plugin i
 | `F5TTS_SPEED` | `1` | Velocidad |
 | `F5TTS_NFE_STEP` | `16` | Pasos de inferencia; `32` es algo más natural y casi el doble de lento |
 | `F5TTS_SEED` | `1234` | Semilla fija: el timbre no cambia entre frases |
+| `QWEN3TTS_PYTHON` | `.venv/bin/python` de la configuración | Python con `mlx-audio` que ejecuta `scripts/qwen3tts-server.py` |
+| `QWEN3TTS_REF_AUDIO` | el mismo que `F5TTS_REF_AUDIO` | Audio de la voz a clonar (5–12 s, una sola voz, sin ruido): la tuya o una que tengas permiso para usar |
+| `QWEN3TTS_REF_TEXT` | el mismo que `F5TTS_REF_TEXT` | Archivo con la transcripción exacta de ese audio |
+| `QWEN3TTS_MODEL` | `mlx-community/Qwen3-TTS-12Hz-1.7B-Base-8bit` | Modelo Base de mlx-community (solo los Base clonan). `…-bf16` suena casi igual y no llega a tiempo real |
+| `QWEN3TTS_LANGUAGE` | `spanish` | Idioma (`spanish`, `english`…) o `auto` |
+| `QWEN3TTS_TEMPERATURE` | `0.9` | Más baja, más estable entre frases; más alta, más expresiva |
 
 ## Solución de problemas
 
@@ -175,6 +188,7 @@ El `.env` está en `~/.claude/plugins/data/claudoice-claudoice/` con el plugin i
 - **`kokoro-server se cerró al arrancar`**: el mensaje trae el final del error de Python. Lo habitual es `No module named 'kokoro'` (instálalo en el `.venv` o apunta `KOKORO_PYTHON` al Python correcto) o una voz inexistente en `KOKORO_VOICE`.
 - **`kokoro-server no terminó de cargar el modelo`** la primera vez: la descarga (~313 MB) no cupo en los 2 minutos de arranque. Descárgalo antes con `<python del .venv> scripts/kokoro-server.py --download-only --voice <tu voz>` (en el plugin, `server/scripts/`).
 - **`f5tts-server no terminó de cargar el modelo`**: la primera vez descarga ~1,4 GB. Descárgalo antes con `<python del .venv> scripts/f5tts-server.py --download-only` (en el plugin, `server/scripts/`).
+- **`qwen3tts-server no terminó de cargar el modelo`** la primera vez: la descarga (~2 GB) no cupo en los 5 minutos de arranque. Descárgalo antes con `<python del .venv> scripts/qwen3tts-server.py --download-only` (en el plugin, `server/scripts/`). `qwen3tts` necesita un Mac con Apple Silicon.
 - **`f5tts` suena lento**: baja `F5TTS_NFE_STEP` a `16`. Si la voz suena rara o se come palabras, revisa que `F5TTS_REF_TEXT` sea exactamente lo que se oye en el audio de referencia.
 
 ## Desarrollo

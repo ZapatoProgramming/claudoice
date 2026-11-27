@@ -13,6 +13,7 @@ __pycache__/
 # Ajustes locales de Claude Code
 .claude/settings.local.json
 
-# Audios de referencia de F5-TTS: son voces de personas reales y no se publican.
+# Audios de referencia de F5-TTS y Qwen3-TTS: son voces de personas reales y no se publican. Cada quien usa la suya.
 # Las transcripciones (.txt) sí. Un .wav que ya está en git sigue versionado: sácalo con git rm --cached.
 src/voices_references/*.wav
+voices/

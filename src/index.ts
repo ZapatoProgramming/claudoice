@@ -178,6 +178,21 @@ export {
   type LaunchF5ttsServer,
 } from './adapters/tts/f5tts.js';
 export {
+  DEFAULT_QWEN3TTS_MODEL,
+  DEFAULT_QWEN3TTS_PYTHON,
+  DEFAULT_QWEN3TTS_REF_AUDIO,
+  DEFAULT_QWEN3TTS_REF_TEXT,
+  QWEN3TTS_SERVER_SCRIPT,
+  QWEN3TTS_STARTUP_TIMEOUT_MS,
+  QWEN3TTS_SYNTHESIS_TIMEOUT_MS,
+  launchQwen3ttsServer,
+  qwen3tts,
+  qwen3ttsTts,
+  type LaunchQwen3ttsServer,
+  type Qwen3ttsConfig,
+  type Qwen3ttsDeps,
+} from './adapters/tts/qwen3tts.js';
+export {
   DEFAULT_MIC_DEVICE,
   DEFAULT_MIC_STALL_MS,
   avfoundationAudioDevice,

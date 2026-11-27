@@ -84,6 +84,6 @@ describe('builtinProviders', () => {
   it('incluye whisper-cpp como STT y elevenlabs, macos-say, kokoro y f5tts como TTS', () => {
     const registry = createRegistry(builtinProviders);
     expect(registry.list('stt').map((p) => p.id)).toEqual(['whisper-cpp']);
-    expect(registry.list('tts').map((p) => p.id)).toEqual(['elevenlabs', 'macos-say', 'kokoro', 'f5tts']);
+    expect(registry.list('tts').map((p) => p.id)).toEqual(['elevenlabs', 'macos-say', 'kokoro', 'f5tts', 'qwen3tts']);
   });
 });

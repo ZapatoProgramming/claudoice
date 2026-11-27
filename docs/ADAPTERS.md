@@ -115,7 +115,7 @@ Si tu TTS es un modelo de Python que conviene mantener cargado, no escribas el c
 `src/adapters/builtin.ts`:
 
 ```ts
-export const builtinProviders = [whisperCpp, elevenLabs, macosSay, kokoro, f5tts, miSttProvider];
+export const builtinProviders = [whisperCpp, elevenLabs, macosSay, kokoro, f5tts, qwen3tts, miSttProvider];
 ```
 
 ### 3. Pruébalo con el contrato

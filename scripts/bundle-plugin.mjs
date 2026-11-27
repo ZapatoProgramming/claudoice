@@ -23,6 +23,7 @@ const assets = {
   'scripts/local_tts_server.py': join(root, 'scripts', 'local_tts_server.py'),
   'scripts/kokoro-server.py': join(root, 'scripts', 'kokoro-server.py'),
   'scripts/f5tts-server.py': join(root, 'scripts', 'f5tts-server.py'),
+  'scripts/qwen3tts-server.py': join(root, 'scripts', 'qwen3tts-server.py'),
   'scripts/download-model.sh': join(root, 'scripts', 'download-model.sh'),
   'env.example': join(root, '.env.example'),
 };

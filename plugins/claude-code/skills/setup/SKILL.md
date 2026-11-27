@@ -1,6 +1,6 @@
 ---
 name: setup
-description: Instala y configura Claudoice (conversación por voz) en este Mac — Node, ffmpeg, whisper-cpp, el modelo de Whisper, el proveedor de voz y su .env. Úsalo cuando el usuario pida instalar, configurar, preparar o reparar Claudoice o la voz, cambiar de voz o de proveedor (ElevenLabs, Kokoro, F5-TTS, la voz de macOS), cuando el servidor de Claudoice no conecte, o cuando una herramienta de Claudoice falle con MODEL_MISSING, CONFIG_INVALID, un binario que no encuentra o un servidor de Python que no arranca.
+description: Instala y configura Claudoice (conversación por voz) en este Mac — Node, ffmpeg, whisper-cpp, el modelo de Whisper, el proveedor de voz y su .env. Úsalo cuando el usuario pida instalar, configurar, preparar o reparar Claudoice o la voz, cambiar de voz o de proveedor (ElevenLabs, Kokoro, F5-TTS, Qwen3-TTS, la voz de macOS), cuando el servidor de Claudoice no conecte, o cuando una herramienta de Claudoice falle con MODEL_MISSING, CONFIG_INVALID, un binario que no encuentra o un servidor de Python que no arranca.
 ---
 
 # Configurar Claudoice
@@ -29,7 +29,7 @@ sw_vers -productVersion
 sh "${CLAUDE_PLUGIN_ROOT}/server/run-node.sh" --version
 command -v brew ffmpeg whisper-server python3.12
 ls -lh ~/.cache/claudoice/ 2>/dev/null
-ls -la "$DATA" 2>/dev/null; grep -E '^(CLAUDOICE_|KOKORO_|F5TTS_|SAY_|WHISPER_)' "$DATA/.env" 2>/dev/null
+ls -la "$DATA" 2>/dev/null; grep -E '^(CLAUDOICE_|KOKORO_|F5TTS_|QWEN3TTS_|SAY_|WHISPER_)' "$DATA/.env" 2>/dev/null
 grep -c '^ELEVENLABS_API_KEY=.' "$DATA/.env" 2>/dev/null
 ```
 
@@ -48,6 +48,7 @@ Decide qué hay que instalar, así que pregúntalo primero:
 | `elevenlabs` | La más natural. De pago, con cuota gratuita | Una `ELEVENLABS_API_KEY` de su cuenta de elevenlabs.io |
 | `kokoro` | Local y gratis, buena calidad en español | Python 3.12, `espeak-ng` y ~1,4 GB (torch y el modelo) |
 | `f5tts` | Local, clona una voz a partir de un audio | Python 3.12, un audio de referencia y ~2,5 GB |
+| `qwen3tts` | Local, clona una voz y suena más natural que F5. Solo Apple Silicon (`uname -m` = `arm64`) | Python 3.12, un audio de referencia y ~2,5 GB |
 | `macos-say` | La voz del sistema | Nada |
 
 Recomienda `elevenlabs` si ya tiene clave, y si no, `kokoro`.
@@ -62,7 +63,7 @@ Pide permiso **una vez**, con la lista de lo que vas a instalar y lo que ocupa. 
 /bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh)"
 ```
 
-**Paquetes.** Siempre `ffmpeg whisper-cpp` (whisper-cpp trae `whisper-server`). Añade `node` si `run-node.sh` dijo que falta o que es antiguo, `python@3.12` para `kokoro` y `f5tts` si no hay `python3.12`, y `espeak-ng` para `kokoro`:
+**Paquetes.** Siempre `ffmpeg whisper-cpp` (whisper-cpp trae `whisper-server`). Añade `node` si `run-node.sh` dijo que falta o que es antiguo, `python@3.12` para `kokoro`, `f5tts` y `qwen3tts` si no hay `python3.12`, y `espeak-ng` para `kokoro`:
 
 ```sh
 brew install ffmpeg whisper-cpp   # + node, python@3.12, espeak-ng según lo que falte
@@ -90,6 +91,11 @@ En un Mac con poca memoria o disco, ofrece uno menor: `sh ".../download-model.sh
   python3.12 -m venv "$DATA/.venv" && "$DATA/.venv/bin/pip" install f5-tts soundfile
   "$DATA/.venv/bin/python" "${CLAUDE_PLUGIN_ROOT}/server/scripts/f5tts-server.py" --download-only
   ```
+- **qwen3tts**: la referencia, igual que con f5tts (los mismos archivos de `$DATA/voices/`, o `QWEN3TTS_REF_AUDIO` y `QWEN3TTS_REF_TEXT`), con el mismo permiso si la voz no es del usuario. Claudoice no trae ninguna: cada quien usa la suya. El venv con `mlx-audio soundfile`; si `.venv` ya tiene kokoro o f5-tts, crea otro (`$DATA/.venv-qwen3`) y apunta `QWEN3TTS_PYTHON` a su `bin/python`. Después descarga el modelo (~2 GB):
+  ```sh
+  python3.12 -m venv "$DATA/.venv" && "$DATA/.venv/bin/pip" install mlx-audio soundfile
+  "$DATA/.venv/bin/python" "${CLAUDE_PLUGIN_ROOT}/server/scripts/qwen3tts-server.py" --download-only
+  ```
 
 ## 3. Escribir `$DATA/.env`
 
@@ -99,7 +105,7 @@ Si no existe, cópialo de la plantilla. Si existe, cambia solo las líneas neces
 mkdir -p "$DATA" && [ -f "$DATA/.env" ] || cp "${CLAUDE_PLUGIN_ROOT}/server/env.example" "$DATA/.env"
 ```
 
-Como mínimo, `CLAUDOICE_TTS` y lo que pida ese proveedor. Si el venv está en otro sitio, apunta `KOKORO_PYTHON` o `F5TTS_PYTHON` a su `bin/python`.
+Como mínimo, `CLAUDOICE_TTS` y lo que pida ese proveedor. Si el venv está en otro sitio, apunta `KOKORO_PYTHON`, `F5TTS_PYTHON` o `QWEN3TTS_PYTHON` a su `bin/python`.
 
 ## 4. Aplicar y probar
 

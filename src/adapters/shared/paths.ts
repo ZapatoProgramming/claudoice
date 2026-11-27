@@ -26,7 +26,7 @@ export interface DataLayout {
   readonly envFile: string;
   /** El .venv donde se instalan los TTS de Python (kokoro, f5-tts). */
   readonly venv: string;
-  /** Audios de referencia de F5-TTS. */
+  /** Audios de referencia de las voces que se clonan (F5-TTS, Qwen3-TTS). */
   readonly voicesDir: string;
 }
 
@@ -51,6 +51,13 @@ export function resolveDataLayout(env: Env, packageRoot: string): DataLayout {
 }
 
 export const DATA_LAYOUT = resolveDataLayout(process.env, PACKAGE_ROOT);
+
+/**
+ * Voz que clonan F5-TTS y Qwen3-TTS (5–12 s, una sola persona, sin música ni ruido) y su transcripción exacta.
+ * Claudoice no trae ninguna: cada quien pone la suya, o una que tenga permiso para usar. Nunca se versiona.
+ */
+export const DEFAULT_REF_AUDIO = join(DATA_LAYOUT.voicesDir, 'ref_5s.wav');
+export const DEFAULT_REF_TEXT = join(DATA_LAYOUT.voicesDir, 'ref_5s.txt');
 
 /** Python del .venv de los datos del usuario. */
 export const PROJECT_PYTHON = join(DATA_LAYOUT.venv, 'bin', 'python');
