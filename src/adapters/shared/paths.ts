@@ -1,4 +1,4 @@
-import { existsSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { access } from 'node:fs/promises';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -17,6 +17,24 @@ export function findPackageRoot(start: string, exists: (path: string) => boolean
 
 /** Raíz del paquete, donde está scripts/. Se resuelve igual desde src/, dist/ o el servidor empaquetado. */
 export const PACKAGE_ROOT = findPackageRoot(dirname(fileURLToPath(import.meta.url)));
+
+/**
+ * Versión del paquete según su package.json, o undefined si no se puede leer. Desde src/ o dist/ es la del repo;
+ * el servidor empaquetado lleva un package.json con la misma (lo escribe scripts/bundle-plugin.mjs).
+ */
+export function readPackageVersion(
+  root: string,
+  read: (path: string) => string = (path) => readFileSync(path, 'utf8'),
+): string | undefined {
+  try {
+    const { version } = JSON.parse(read(join(root, 'package.json'))) as { version?: unknown };
+    return typeof version === 'string' && version ? version : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+export const PACKAGE_VERSION = readPackageVersion(PACKAGE_ROOT);
 
 /** Dónde viven los datos del usuario: lo que no se puede perder al actualizar el código. */
 export interface DataLayout {

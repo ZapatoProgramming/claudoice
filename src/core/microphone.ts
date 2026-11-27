@@ -35,9 +35,17 @@ export interface MicrophoneSelection extends MicrophoneSelector {
   configure(options: { readonly ask: boolean }): void;
 }
 
+/** Dónde se recuerda el último micrófono elegido, para recomendarlo aunque el servidor se haya reiniciado. */
+export interface MicrophoneMemory {
+  load(): string | undefined;
+  save(name: string): void;
+}
+
 export interface MicrophoneSelectionOptions {
   /** Nombres de las entradas de audio conectadas ahora mismo. */
   readonly list: () => Promise<readonly string[]>;
+  /** Sin ella, el último elegido solo se recuerda mientras viva este proceso. */
+  readonly memory?: MicrophoneMemory;
 }
 
 /**
@@ -47,7 +55,8 @@ export interface MicrophoneSelectionOptions {
 export function createMicrophoneSelection(options: MicrophoneSelectionOptions): MicrophoneSelection {
   let ask = true;
   let chosen: string | undefined;
-  let last: string | undefined;
+  // Cada chat de Claude Code lanza su propio servidor: sin la memoria, la primera pregunta nunca tendría recomendación.
+  let last = options.memory?.load();
   let question: MicrophoneChoice | undefined;
 
   const find = (available: readonly string[], name: string) => {
@@ -91,6 +100,7 @@ export function createMicrophoneSelection(options: MicrophoneSelectionOptions): 
       }
       chosen = match;
       last = match;
+      options.memory?.save(match);
       question = undefined;
       return { status: 'ok', microphone: match };
     },

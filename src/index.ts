@@ -91,6 +91,7 @@ export {
   ASK_MIC_DEVICE,
   createMicrophoneSelection,
   type MicrophoneChoice,
+  type MicrophoneMemory,
   type MicrophoneSelection,
   type MicrophoneSelectionOptions,
   type MicrophoneSelector,
@@ -203,6 +204,7 @@ export {
   type FfmpegMicConfig,
 } from './adapters/audio/ffmpeg-mic.js';
 export { MACOS_TINK, afplayCue, afplayPlayer, type AfplayConfig } from './adapters/audio/afplay-player.js';
+export { DEFAULT_MICROPHONE_MEMORY_PATH, fileMicrophoneMemory } from './adapters/audio/microphone-memory.js';
 export {
   DEFAULT_LOCK_PATH,
   fileSessionLock,
@@ -244,13 +246,22 @@ export {
   type ServerReply,
   type ServerRequest,
 } from './adapters/shared/resident-server.js';
-export { localServerTts, type LocalServerTtsOptions } from './adapters/shared/local-tts.js';
+export {
+  launchPythonTtsServer,
+  localServerTts,
+  requireVoiceReference,
+  type LocalServerTtsOptions,
+  type PythonTtsServerSpec,
+  type VoiceReference,
+} from './adapters/shared/local-tts.js';
 export {
   DATA_LAYOUT,
   PACKAGE_ROOT,
+  PACKAGE_VERSION,
   PROJECT_PYTHON,
   fileExists,
   findPackageRoot,
+  readPackageVersion,
   resolveDataLayout,
   scriptPath,
   setupHint,

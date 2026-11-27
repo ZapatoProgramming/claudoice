@@ -1,19 +1,10 @@
 import { z } from 'zod';
-import { VoiceError } from '../../core/errors.js';
 import type { TextToSpeech } from '../../core/ports.js';
 import { defineProvider, readEnv } from '../registry.js';
 import { fileChildRegistry } from '../shared/child-registry.js';
-import { LOCAL_HOST, launchLocalServer, type LaunchLocalServerDeps, type LocalServer } from '../shared/local-server.js';
-import { localServerTts } from '../shared/local-tts.js';
-import {
-  DEFAULT_REF_AUDIO,
-  DEFAULT_REF_TEXT,
-  PROJECT_PYTHON,
-  fileExists,
-  scriptPath,
-  setupHint,
-  venvInstallHint,
-} from '../shared/paths.js';
+import type { LaunchLocalServerDeps, LocalServer } from '../shared/local-server.js';
+import { launchPythonTtsServer, localServerTts, requireVoiceReference } from '../shared/local-tts.js';
+import { DEFAULT_REF_AUDIO, DEFAULT_REF_TEXT, PROJECT_PYTHON, fileExists, scriptPath } from '../shared/paths.js';
 
 /** El .venv de los datos del usuario, donde se instala mlx-audio. */
 export const DEFAULT_QWEN3TTS_PYTHON = PROJECT_PYTHON;
@@ -76,10 +67,12 @@ export function qwen3ttsTts(config: Qwen3ttsConfig, deps: Qwen3ttsDeps = {}): Te
   return localServerTts({
     id: 'qwen3tts',
     name: 'qwen3tts-server',
-    // Sin la referencia, el servidor cargaría el modelo para después fallar.
     launch: async () => {
-      await requireFile(exists, config.refAudio, 'el audio de referencia', 'QWEN3TTS_REF_AUDIO');
-      await requireFile(exists, config.refText, 'la transcripción de referencia', 'QWEN3TTS_REF_TEXT');
+      await requireVoiceReference(
+        'Qwen3-TTS',
+        { audio: config.refAudio, audioEnv: 'QWEN3TTS_REF_AUDIO', text: config.refText, textEnv: 'QWEN3TTS_REF_TEXT' },
+        exists,
+      );
       return launch(config);
     },
     synthesisTimeoutMs: deps.synthesisTimeoutMs ?? QWEN3TTS_SYNTHESIS_TIMEOUT_MS,
@@ -87,39 +80,22 @@ export function qwen3ttsTts(config: Qwen3ttsConfig, deps: Qwen3ttsDeps = {}): Te
   });
 }
 
-async function requireFile(
-  exists: (path: string) => Promise<boolean>,
-  path: string,
-  what: string,
-  envKey: string,
-): Promise<void> {
-  if (await exists(path)) return;
-  throw new VoiceError(
-    'CONFIG_INVALID',
-    `No encuentro ${what} de Qwen3-TTS en ${path}. Pon ahí la tuya (una voz que sea tuya o que tengas permiso para usar) o indica otra ruta en ${envKey}.`,
-  );
-}
-
 /** Arranca qwen3tts-server en un puerto libre y resuelve cuando el modelo está cargado. */
 export function launchQwen3ttsServer(config: Qwen3ttsConfig, deps: LaunchLocalServerDeps = {}): Promise<LocalServer> {
-  return launchLocalServer(
+  return launchPythonTtsServer(
     {
-      name: 'qwen3tts-server',
-      binary: config.python,
-      installHint: `${setupHint('instalarlo', `Crea el entorno con: ${venvInstallHint('mlx-audio soundfile')}`)}, o indica otro intérprete en QWEN3TTS_PYTHON.`,
+      script: 'qwen3tts-server.py',
+      python: config.python,
+      packages: 'mlx-audio soundfile',
+      pythonEnv: 'QWEN3TTS_PYTHON',
       startupTimeoutMs: QWEN3TTS_STARTUP_TIMEOUT_MS,
-      args: (port) => [
-        QWEN3TTS_SERVER_SCRIPT,
-        '--host', LOCAL_HOST,
-        '--port', String(port),
+      args: [
         '--ref-audio', config.refAudio,
         '--ref-text', config.refText,
         '--model', config.model,
         '--language', config.language,
         '--temperature', String(config.temperature),
       ],
-      // Como con Kokoro: el Python de macOS puede reescribir argv[0].
-      signature: (port) => ['qwen3tts-server.py', `--port ${port}`],
     },
     deps,
   );

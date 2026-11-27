@@ -2,9 +2,9 @@ import { z } from 'zod';
 import type { TextToSpeech } from '../../core/ports.js';
 import { defineProvider, readEnv } from '../registry.js';
 import { fileChildRegistry } from '../shared/child-registry.js';
-import { LOCAL_HOST, launchLocalServer, type LaunchLocalServerDeps, type LocalServer } from '../shared/local-server.js';
-import { localServerTts } from '../shared/local-tts.js';
-import { PROJECT_PYTHON, scriptPath, setupHint, venvInstallHint } from '../shared/paths.js';
+import type { LaunchLocalServerDeps, LocalServer } from '../shared/local-server.js';
+import { launchPythonTtsServer, localServerTts } from '../shared/local-tts.js';
+import { PROJECT_PYTHON, scriptPath } from '../shared/paths.js';
 
 /** El .venv de los datos del usuario, donde se instalan kokoro y soundfile. */
 export const DEFAULT_KOKORO_PYTHON = PROJECT_PYTHON;
@@ -62,22 +62,14 @@ export function kokoroTts(config: KokoroConfig, deps: KokoroDeps = {}): TextToSp
 
 /** Arranca kokoro-server en un puerto libre y resuelve cuando el modelo y la voz están cargados. */
 export function launchKokoroServer(config: KokoroConfig, deps: LaunchLocalServerDeps = {}): Promise<LocalServer> {
-  return launchLocalServer(
+  return launchPythonTtsServer(
     {
-      name: 'kokoro-server',
-      binary: config.python,
-      installHint: `${setupHint('instalarlo', `Crea el entorno con: ${venvInstallHint('kokoro soundfile')}`)}, o indica otro intérprete en KOKORO_PYTHON.`,
+      script: 'kokoro-server.py',
+      python: config.python,
+      packages: 'kokoro soundfile',
+      pythonEnv: 'KOKORO_PYTHON',
       startupTimeoutMs: KOKORO_STARTUP_TIMEOUT_MS,
-      args: (port) => [
-        KOKORO_SERVER_SCRIPT,
-        '--host', LOCAL_HOST,
-        '--port', String(port),
-        '--lang', config.langCode,
-        '--voice', config.voice,
-        '--speed', String(config.speed),
-      ],
-      // El Python de macOS puede reescribir argv[0]; el nombre del script sí se conserva en la línea de comando.
-      signature: (port) => ['kokoro-server.py', `--port ${port}`],
+      args: ['--lang', config.langCode, '--voice', config.voice, '--speed', String(config.speed)],
     },
     deps,
   );

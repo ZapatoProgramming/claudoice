@@ -145,7 +145,7 @@ El `.env` está en `~/.claude/plugins/data/claudoice-claudoice/` con el plugin i
 | `CLAUDOICE_TTS` | `elevenlabs` | Proveedor de texto→voz (`elevenlabs`, `macos-say`, `kokoro`, `f5tts`, `qwen3tts`) |
 | `CLAUDOICE_LANGUAGE` | `es` | Idioma para el STT |
 | `CLAUDOICE_SILENCE_MS` | `2000` | Silencio que da por terminada tu frase |
-| `CLAUDOICE_MIC_DEVICE` | `ask` | `ask`: si hay varios micrófonos, Claude pregunta cuál usar al empezar cada conversación (recomienda el de la anterior) y vuelve a preguntar si el elegido se desconecta. Para fijarlo sin preguntar, un dispositivo avfoundation: `:default` sigue al de Ajustes del Sistema; un nombre (`:Micrófono de MacBook Air`) o un índice (`:1`) lo fijan. Lista: `ffmpeg -f avfoundation -list_devices true -i ""` |
+| `CLAUDOICE_MIC_DEVICE` | `ask` | `ask`: si hay varios micrófonos, Claude pregunta cuál usar al empezar cada conversación (recomienda el último elegido, que se recuerda en `~/.cache/claudoice/microphone`) y vuelve a preguntar si el elegido se desconecta. Para fijarlo sin preguntar, un dispositivo avfoundation: `:default` sigue al de Ajustes del Sistema; un nombre (`:Micrófono de MacBook Air`) o un índice (`:1`) lo fijan. Lista: `ffmpeg -f avfoundation -list_devices true -i ""` |
 | `CLAUDOICE_CUE` | Tink.aiff | Sonido que indica que el micro ya escucha, o `none` |
 | `CLAUDOICE_KEEP_WARM_MINUTES` | `5` | Minutos que el modelo sigue cargado tras terminar la voz (`0` = descargarlo al momento). También se descarga tras ese tiempo sin usar la voz aunque no se haya terminado (mínimo 1 min). Si otro chat toma la voz, se descarga enseguida |
 | `WHISPER_SERVER_BIN` | `whisper-server` | Ejecutable de whisper.cpp que mantiene el modelo cargado |

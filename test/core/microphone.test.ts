@@ -1,11 +1,11 @@
 import { describe, expect, it, vi } from 'vitest';
-import { createMicrophoneSelection } from '../../src/core/microphone.js';
+import { createMicrophoneSelection, type MicrophoneMemory } from '../../src/core/microphone.js';
 
 /** Micrófonos conectados que el test cambia a voluntad, como al enchufar o desconectar unos auriculares. */
-function setup(initial: readonly string[]) {
+function setup(initial: readonly string[], memory?: MicrophoneMemory) {
   let connected = [...initial];
   const list = vi.fn(async () => connected);
-  const selection = createMicrophoneSelection({ list });
+  const selection = createMicrophoneSelection({ list, memory });
   return {
     selection,
     list,
@@ -80,6 +80,40 @@ describe('createMicrophoneSelection', () => {
 
       await selection.begin();
       expect(selection.chosen()).toBeUndefined();
+    });
+  });
+
+  describe('memoria entre procesos', () => {
+    it('recomienda el que se eligió en un proceso anterior si sigue conectado', async () => {
+      const memory = { load: () => 'AirPods', save: vi.fn() };
+      const { selection } = setup(['MacBook Air', 'AirPods'], memory);
+
+      await expect(selection.begin()).resolves.toEqual({ available: ['MacBook Air', 'AirPods'], last: 'AirPods' });
+      // Solo lo recomienda: sigue preguntando en cada conversación.
+      expect(selection.chosen()).toBeUndefined();
+    });
+
+    it('no recomienda el recordado si ya no está conectado', async () => {
+      const memory = { load: () => 'AirPods', save: vi.fn() };
+      const { selection } = setup(['MacBook Air', 'iPhone'], memory);
+
+      await expect(selection.begin()).resolves.toEqual({ available: ['MacBook Air', 'iPhone'] });
+    });
+
+    it('guarda el nombre real del elegido', async () => {
+      const memory = { load: () => undefined, save: vi.fn() };
+      const { selection } = setup(['Micrófono del MacBook Air', 'AirPods'], memory);
+
+      await selection.select(' micrófono del macbook air');
+      expect(memory.save).toHaveBeenCalledWith('Micrófono del MacBook Air');
+    });
+
+    it('no guarda nada si el elegido no está conectado', async () => {
+      const memory = { load: () => undefined, save: vi.fn() };
+      const { selection } = setup(['MacBook Air'], memory);
+
+      await selection.select('AirPods');
+      expect(memory.save).not.toHaveBeenCalled();
     });
   });
 

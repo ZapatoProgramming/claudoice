@@ -53,7 +53,7 @@ La API acepta también un `AgentProfile` propio, sin modificar el núcleo. Para 
 - **MCP:** el servidor publica el prompt `converse`, con el argumento opcional `instructions`. Con el SDK actual se solicita como `getPrompt({ name: 'converse', arguments: {} })` si no hay instrucciones adicionales. Obtenerlo no reserva voz ni abre el micrófono. El cliente decide cómo ofrecerlo como comando o acción al usuario.
 - **Otros transportes:** pueden llamar a `createConversationPrompt(profile, instructions)`.
 
-El hook de Claude Code vive en `src/agents/claude-code/`. Las rutas anteriores de `src/hooks/` se conservan como entradas de compatibilidad.
+El hook de Claude Code vive en `src/agents/claude-code/`.
 
 ### OpenCode TUI nativo
 
@@ -85,4 +85,4 @@ Referencias consultadas para el port:
 
 ## Comprobaciones
 
-Las pruebas relevantes son `test/agents/`, `test/core/native-conversation.test.ts`, `test/mcp/server.test.ts`, `test/hooks/transcript-echo.test.ts` y las existentes de `test/core/voice-session.test.ts`. Cubren presentación, contexto, coordinación nativa, protocolo, hook y exclusión de voz. La experiencia visual final sigue dependiendo de la versión de OpenCode y de los permisos de micrófono del sistema.
+Las pruebas relevantes son `test/agents/`, `test/core/native-conversation.test.ts`, `test/mcp/server.test.ts`, `test/agents/claude-code/transcript-echo.test.ts` y las existentes de `test/core/voice-session.test.ts`. Cubren presentación, contexto, coordinación nativa, protocolo, hook y exclusión de voz. La experiencia visual final sigue dependiendo de la versión de OpenCode y de los permisos de micrófono del sistema.

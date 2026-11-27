@@ -8,11 +8,12 @@ import {
   ffmpegMic,
   listAvfoundationInputs,
 } from './adapters/audio/ffmpeg-mic.js';
+import { fileMicrophoneMemory } from './adapters/audio/microphone-memory.js';
 import { builtinProviders } from './adapters/builtin.js';
 import { fileSessionLock } from './adapters/lock/file-lock.js';
 import { createRegistry, unavailablePort, type PortsByKind, type ProviderKind } from './adapters/registry.js';
 import { fileChildRegistry } from './adapters/shared/child-registry.js';
-import { setupHint } from './adapters/shared/paths.js';
+import { PACKAGE_VERSION, setupHint } from './adapters/shared/paths.js';
 import { queuedInput } from './agents/claude-code/queued-input.js';
 import { resolveAgentContext } from './agents/context.js';
 import { createDotEnv, parseAppConfig } from './config.js';
@@ -60,6 +61,7 @@ async function main(): Promise<void> {
   // Vive fuera de la sesión: la elección sobrevive a que el .env cambie y la sesión se recomponga.
   const microphone = createMicrophoneSelection({
     list: async () => (await listAvfoundationInputs()).map((input) => input.name),
+    memory: fileMicrophoneMemory(),
   });
 
   /** Compone la voz con la configuración del momento: al arrancar y cada vez que cambia el .env. */
@@ -109,6 +111,7 @@ async function main(): Promise<void> {
     onBuildError: (error) => log(messageOf(error)),
   });
   const server = createVoiceMcpServer(session, {
+    version: PACKAGE_VERSION,
     agent: agent.profile,
     // Solo Claude Code tiene un hook que pasa el transcript; otros hosts avisan de lo escrito por su cuenta.
     typedInput: agent.profile.id === 'claude-code' ? queuedInput : undefined,

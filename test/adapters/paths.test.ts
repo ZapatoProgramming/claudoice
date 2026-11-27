@@ -1,6 +1,6 @@
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { findPackageRoot, resolveDataLayout, setupHint } from '../../src/adapters/shared/paths.js';
+import { findPackageRoot, readPackageVersion, resolveDataLayout, setupHint } from '../../src/adapters/shared/paths.js';
 
 describe('findPackageRoot', () => {
   const withPackageJsonIn = (...dirs: string[]) => (path: string) => dirs.some((dir) => path === join(dir, 'package.json'));
@@ -16,6 +16,22 @@ describe('findPackageRoot', () => {
 
   it('sin ningún package.json devuelve la carpeta de partida', () => {
     expect(findPackageRoot('/a/b/c', () => false)).toBe('/a/b/c');
+  });
+});
+
+describe('readPackageVersion', () => {
+  it('lee la versión del package.json de la raíz', () => {
+    const read = (path: string) => {
+      expect(path).toBe(join('/repo', 'package.json'));
+      return JSON.stringify({ name: 'claudoice', version: '1.2.3' });
+    };
+    expect(readPackageVersion('/repo', read)).toBe('1.2.3');
+  });
+
+  it('sin package.json legible, o sin versión, no inventa ninguna', () => {
+    expect(readPackageVersion('/repo', () => { throw new Error('ENOENT'); })).toBeUndefined();
+    expect(readPackageVersion('/repo', () => '{"name":"claudoice"}')).toBeUndefined();
+    expect(readPackageVersion('/repo', () => 'no es json')).toBeUndefined();
   });
 });
 

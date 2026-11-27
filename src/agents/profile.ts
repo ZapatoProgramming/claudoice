@@ -11,6 +11,12 @@ export interface AgentProfile {
   readonly transcriptDisplay: 'host' | 'assistant';
   /** Variable que el host usa para identificar el proyecto. Sin ella se usa el cwd. */
   readonly projectDirectoryEnv?: string;
+  /**
+   * `false` si el host nunca alterna entre voz y texto con `set_input_mode` (Claude Code corta la escucha con el
+   * transcript): la herramienta no se publica y el modelo no ve un estado `input_paused` que nunca llegará.
+   * Por defecto, `true`.
+   */
+  readonly hostInputControl?: boolean;
 }
 
 export const genericAgent: AgentProfile = {
@@ -29,6 +35,7 @@ export const claudeCodeAgent: AgentProfile = {
   toolPrefix: 'mcp__plugin_claudoice_claudoice__',
   transcriptDisplay: 'host',
   projectDirectoryEnv: 'CLAUDE_PROJECT_DIR',
+  hostInputControl: false,
 };
 
 /** Perfil MCP de OpenCode; el aislamiento por sessionID lo proporciona el adaptador TUI nativo. */

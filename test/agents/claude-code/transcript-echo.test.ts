@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { echoTranscript } from '../../src/hooks/transcript-echo.js';
+import { echoTranscript } from '../../../src/agents/claude-code/transcript-echo.js';
 
 const LISTEN = 'mcp__plugin_claudoice_claudoice__listen';
 const ASK = 'mcp__plugin_claudoice_claudoice__ask';

@@ -21,12 +21,14 @@ import {
 } from './schemas.js';
 
 export const SERVER_NAME = 'claudoice';
-export const SERVER_VERSION = '0.4.0';
+/** Lo que se anuncia si quien compone el servidor no dice su versión. */
+const UNKNOWN_VERSION = '0.0.0';
 
 export const SERVER_INSTRUCTIONS = createServerInstructions();
 
 export interface VoiceMcpServerOptions {
   readonly name?: string;
+  /** Versión que se anuncia al cliente MCP. La entrada pasa la del package.json: así no hay que mantenerla aquí. */
   readonly version?: string;
   readonly instructions?: string;
   /** Presentación del host; por defecto, MCP genérico sin hooks ni comandos de Claude Code. */
@@ -80,7 +82,7 @@ export function createVoiceMcpServer(session: VoiceSession, options: VoiceMcpSer
   const typedInputFor = (transcriptPath: string | undefined) =>
     transcriptPath && options.typedInput ? options.typedInput(transcriptPath) : undefined;
   const server = new McpServer(
-    { name: options.name ?? SERVER_NAME, version: options.version ?? SERVER_VERSION },
+    { name: options.name ?? SERVER_NAME, version: options.version ?? UNKNOWN_VERSION },
     { instructions: options.instructions ?? createServerInstructions(agent) },
   );
 
@@ -98,21 +100,24 @@ export function createVoiceMcpServer(session: VoiceSession, options: VoiceMcpSer
     }),
   );
 
-  server.registerTool(
-    'set_input_mode',
-    {
-      title: 'Alternar entrada por voz o texto',
-      description:
-        'Control del host: text cancela la captura, descarta el audio pendiente y cierra el micrófono, ' +
-        'pero speak sigue disponible. listen y ask devuelven input_paused mientras se escribe. ' +
-        'voice permite escuchar de nuevo. No detecta pulsaciones por sí solo ni libera la reserva de voz.',
-      inputSchema: { mode: z.enum(['voice', 'text']) },
-    },
-    ({ mode }) => toToolResult(async () => {
-      await session.setInputMode(mode);
-      return JSON.stringify({ status: 'ok', mode });
-    }),
-  );
+  const hostInputControl = agent.hostInputControl ?? true;
+  if (hostInputControl) {
+    server.registerTool(
+      'set_input_mode',
+      {
+        title: 'Alternar entrada por voz o texto',
+        description:
+          'Control del host: text cancela la captura, descarta el audio pendiente y cierra el micrófono, ' +
+          'pero speak sigue disponible. listen y ask devuelven input_paused mientras se escribe. ' +
+          'voice permite escuchar de nuevo. No detecta pulsaciones por sí solo ni libera la reserva de voz.',
+        inputSchema: { mode: z.enum(['voice', 'text']) },
+      },
+      ({ mode }) => toToolResult(async () => {
+        await session.setInputMode(mode);
+        return JSON.stringify({ status: 'ok', mode });
+      }),
+    );
+  }
 
   server.registerTool(
     'start_voice',
@@ -162,7 +167,8 @@ export function createVoiceMcpServer(session: VoiceSession, options: VoiceMcpSer
       description:
         'Abre el micrófono, espera a que el usuario hable y termine (pausa de ~2 s) y devuelve JSON: ' +
         '{"status":"ok","text":"…"} con lo que dijo, {"status":"no_speech"} si nadie habló, ' +
-        '{"status":"exit","text":"…"} si pidió terminar, {"status":"input_paused"} si el host detectó texto, ' +
+        '{"status":"exit","text":"…"} si pidió terminar, ' +
+        (hostInputControl ? '{"status":"input_paused"} si el host detectó texto, ' : '') +
         '{"status":"typed"} si el usuario envió un mensaje escrito (te llega aparte: atiéndelo como si lo hubiera dicho), ' +
         '{"status":"choose_microphone","available":[…],"lost":"…"} si no hay micrófono elegido o el elegido se desconectó ' +
         '(pregunta por texto cuál usar y llama a set_microphone), o {"status":"paused"} si otro chat tomó la voz.',

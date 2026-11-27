@@ -59,6 +59,22 @@ describe('createVoiceServer', () => {
     expect(client.getInstructions()).not.toContain('/claudoice:converse');
   });
 
+  it('en Claude Code no publica set_input_mode: el host corta la escucha con el transcript', async () => {
+    const client = await connect(okListen, okSpeak, undefined, { agent: claudeCodeAgent });
+
+    const { tools } = await client.listTools();
+    expect(tools.map((tool) => tool.name)).not.toContain('set_input_mode');
+    expect(tools.find((tool) => tool.name === 'listen')?.description).not.toContain('input_paused');
+  });
+
+  it('en OpenCode publica set_input_mode para alternar voz y texto', async () => {
+    const client = await connect(okListen, okSpeak, undefined, { agent: opencodeAgent });
+
+    const { tools } = await client.listTools();
+    expect(tools.map((tool) => tool.name)).toContain('set_input_mode');
+    expect(tools.find((tool) => tool.name === 'listen')?.description).toContain('input_paused');
+  });
+
   it('expone el flujo como prompt MCP sin activar audio ni reservar la voz', async () => {
     const listen = vi.fn(okListen);
     const speak = vi.fn(okSpeak);

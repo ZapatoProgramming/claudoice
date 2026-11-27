@@ -1,19 +1,10 @@
 import { z } from 'zod';
-import { VoiceError } from '../../core/errors.js';
 import type { TextToSpeech } from '../../core/ports.js';
 import { defineProvider, readEnv } from '../registry.js';
 import { fileChildRegistry } from '../shared/child-registry.js';
-import { LOCAL_HOST, launchLocalServer, type LaunchLocalServerDeps, type LocalServer } from '../shared/local-server.js';
-import { localServerTts } from '../shared/local-tts.js';
-import {
-  DEFAULT_REF_AUDIO,
-  DEFAULT_REF_TEXT,
-  PROJECT_PYTHON,
-  fileExists,
-  scriptPath,
-  setupHint,
-  venvInstallHint,
-} from '../shared/paths.js';
+import type { LaunchLocalServerDeps, LocalServer } from '../shared/local-server.js';
+import { launchPythonTtsServer, localServerTts, requireVoiceReference } from '../shared/local-tts.js';
+import { DEFAULT_REF_AUDIO, DEFAULT_REF_TEXT, PROJECT_PYTHON, fileExists, scriptPath } from '../shared/paths.js';
 
 /** El .venv de los datos del usuario, donde se instala f5-tts. */
 export const DEFAULT_F5TTS_PYTHON = PROJECT_PYTHON;
@@ -81,10 +72,12 @@ export function f5ttsTts(config: F5ttsConfig, deps: F5ttsDeps = {}): TextToSpeec
   return localServerTts({
     id: 'f5tts',
     name: 'f5tts-server',
-    // Sin la referencia, el servidor cargaría el modelo durante minutos para después fallar.
     launch: async () => {
-      await requireFile(exists, config.refAudio, 'el audio de referencia', 'F5TTS_REF_AUDIO');
-      await requireFile(exists, config.refText, 'la transcripción de referencia', 'F5TTS_REF_TEXT');
+      await requireVoiceReference(
+        'F5-TTS',
+        { audio: config.refAudio, audioEnv: 'F5TTS_REF_AUDIO', text: config.refText, textEnv: 'F5TTS_REF_TEXT' },
+        exists,
+      );
       return launch(config);
     },
     synthesisTimeoutMs: deps.synthesisTimeoutMs ?? F5TTS_SYNTHESIS_TIMEOUT_MS,
@@ -92,28 +85,16 @@ export function f5ttsTts(config: F5ttsConfig, deps: F5ttsDeps = {}): TextToSpeec
   });
 }
 
-async function requireFile(
-  exists: (path: string) => Promise<boolean>,
-  path: string,
-  what: string,
-  envKey: string,
-): Promise<void> {
-  if (await exists(path)) return;
-  throw new VoiceError('CONFIG_INVALID', `No encuentro ${what} de F5-TTS en ${path}. Indica otra ruta en ${envKey}.`);
-}
-
 /** Arranca f5tts-server en un puerto libre y resuelve cuando el modelo está cargado. */
 export function launchF5ttsServer(config: F5ttsConfig, deps: LaunchLocalServerDeps = {}): Promise<LocalServer> {
-  return launchLocalServer(
+  return launchPythonTtsServer(
     {
-      name: 'f5tts-server',
-      binary: config.python,
-      installHint: `${setupHint('instalarlo', `Crea el entorno con: ${venvInstallHint('f5-tts soundfile')}`)}, o indica otro intérprete en F5TTS_PYTHON.`,
+      script: 'f5tts-server.py',
+      python: config.python,
+      packages: 'f5-tts soundfile',
+      pythonEnv: 'F5TTS_PYTHON',
       startupTimeoutMs: F5TTS_STARTUP_TIMEOUT_MS,
-      args: (port) => [
-        F5TTS_SERVER_SCRIPT,
-        '--host', LOCAL_HOST,
-        '--port', String(port),
+      args: [
         '--ref-audio', config.refAudio,
         '--ref-text', config.refText,
         '--model', config.model,
@@ -123,8 +104,6 @@ export function launchF5ttsServer(config: F5ttsConfig, deps: LaunchLocalServerDe
         '--nfe-step', String(config.nfeStep),
         '--seed', String(config.seed),
       ],
-      // Como con Kokoro: el Python de macOS puede reescribir argv[0].
-      signature: (port) => ['f5tts-server.py', `--port ${port}`],
     },
     deps,
   );
