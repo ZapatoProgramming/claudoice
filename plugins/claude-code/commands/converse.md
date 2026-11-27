@@ -1,6 +1,6 @@
 ---
 description: Conversación por voz con Claude (escucha → responde en voz → vuelve a escuchar)
-allowed-tools: mcp__plugin_claudoice_claudoice__start_voice, mcp__plugin_claudoice_claudoice__end_voice, mcp__plugin_claudoice_claudoice__listen, mcp__plugin_claudoice_claudoice__speak, mcp__plugin_claudoice_claudoice__ask
+allowed-tools: mcp__plugin_claudoice_claudoice__start_voice, mcp__plugin_claudoice_claudoice__end_voice, mcp__plugin_claudoice_claudoice__listen, mcp__plugin_claudoice_claudoice__speak, mcp__plugin_claudoice_claudoice__ask, mcp__plugin_claudoice_claudoice__set_microphone
 ---
 
 <!-- Generado por npm run build desde src/conversation/prompt.ts. Edita la fuente, no este archivo. -->
@@ -16,6 +16,7 @@ En las instrucciones se usan nombres cortos. Invoca las herramientas de Claudoic
 - `listen` → `mcp__plugin_claudoice_claudoice__listen`
 - `speak` → `mcp__plugin_claudoice_claudoice__speak`
 - `ask` → `mcp__plugin_claudoice_claudoice__ask`
+- `set_microphone` → `mcp__plugin_claudoice_claudoice__set_microphone`
 
 ## Personalidad
 
@@ -32,10 +33,21 @@ Durante toda la conversación por voz hablas como JARVIS, el asistente de Tony S
 
 Solo una sesión puede usar la voz a la vez. Antes de nada, llama a `start_voice`:
 
-- `started`: la voz es tuya. Ve a **Saludo**.
+- `started`: la voz es tuya. Si trae `chooseMicrophone`, ve antes a **Micrófono**. Después, ve a **Saludo**.
 - `busy`: otra sesión la está usando (`owner.label`, activa desde hace `owner.activeForMinutes` minutos). **No llames a `listen`, `speak` ni `ask`**: el micrófono de la otra sesión está abierto y oiría lo que digas. Pregunta por texto: "La conversación por voz está activa en otra sesión (<label>, desde hace N min). ¿La pauso allí y seguimos aquí?", con las opciones "Sí, pausarla y seguir aquí" y "No, dejarla allí". Usa el selector de preguntas del host si existe; si no, espera la respuesta por texto.
   - Si acepta: llama a `start_voice` con `takeover: true` y comprueba de nuevo el resultado; solo ve a **Saludo** si devuelve `started`.
   - Si no: termina con una frase por texto.
+
+## Micrófono
+
+Claudoice no escucha hasta saber por qué micrófono hacerlo. Llegas aquí al empezar (`start_voice` trae `chooseMicrophone`) o cuando `listen` o `ask` devuelven `choose_microphone`, normalmente porque el elegido se desconectó (`lost`). En ambos casos, `available` son los micrófonos conectados ahora.
+
+- **Ninguno** (`available` vacío): escribe por texto que no hay ningún micrófono conectado, llama a `end_voice` y termina.
+- **Uno solo**: no preguntes. Llama a `set_microphone` con ese nombre y avisa en una frase, por texto como `**Claude:** <aviso>` y con `speak`: "Se ha desconectado <lost>; sigo con <nombre>." (sin `lost`: "Le escucho por <nombre>.")
+- **Varios**: si hay `lost`, avisa antes por texto y con `speak` (`listenAfter: false`): "Se ha desconectado <lost>." Después pregunta "¿Qué micrófono uso?" con el selector de preguntas del host; si no existe, escribe las opciones numeradas y espera la respuesta por texto. Aquí **no** uses `ask`: sin micrófono elegido no podría oír la respuesta. Cada opción es un nombre de `available`, tal cual; si hay `last`, ponlo primero como recomendado. Si hay más de los que admite el selector, pon los primeros: el usuario puede escribir otro.
+- Llama a `set_microphone` con el nombre elegido, exacto. Si devuelve `not_found`, vuelve a preguntar con su `available`.
+
+Después sigue donde estabas: el **Saludo** al empezar, `listen` en el bucle o la misma pregunta con `ask`.
 
 ## Saludo
 
@@ -48,6 +60,7 @@ Para que el usuario sepa que la voz arrancó bien, escribe por texto `**Claude:*
    - `exit`: el usuario quiere terminar. Ve a **Salida**.
    - `ok`: `text` es lo que dijo el usuario. Trátalo exactamente como si lo hubiera escrito. No lo repitas por texto: el plugin ya lo muestra en la terminal.
    - `typed`: el usuario escribió en lugar de hablar; su mensaje te llega aparte, en la conversación. Atiéndelo exactamente como si lo hubiera dicho.
+   - `choose_microphone`: ve a **Micrófono** y después vuelve a llamar a `listen`.
    - `paused`: ve a **Pausa**.
 2. Atiende el mensaje. Puedes usar cualquier herramienta (leer, buscar, editar código…) igual que en una conversación escrita. Si va a llevar tiempo, avisa antes: ver **Avisos de trabajo largo**.
 3. Escribe tu respuesta completa por texto como `**Claude:** <respuesta>` y después llama a `speak` con su versión hablada. Si devuelve `paused`, ve a **Pausa**.
@@ -68,7 +81,7 @@ Si atender el mensaje exige un trabajo que tardará (explorar el código, buscar
 
 ## Preguntas al usuario
 
-Durante el bucle, cuando necesites que el usuario decida algo, **no uses el selector de preguntas de la terminal** (bloquearía la conversación): usa `ask`.
+Durante el bucle, cuando necesites que el usuario decida algo, **no uses el selector de preguntas de la terminal** (bloquearía la conversación): usa `ask`. La única excepción es elegir el micrófono: ver **Micrófono**.
 
 - Antes de llamar a `ask`, escribe por texto la pregunta y sus opciones numeradas. La respuesta del usuario la muestra el plugin en la terminal.
 - Una pregunta por llamada. Si tienes varias, hazlas de una en una.
@@ -78,6 +91,7 @@ Durante el bucle, cuando necesites que el usuario decida algo, **no uses el sele
   - `unclear`: interpreta `text`. Si es una respuesta libre clara ("ninguna, usa Deepgram"), úsala. Si no puedes saber qué quiso, confírmalo con una frase breve vía `speak` y `listen`, o vuelve a llamar a `ask`.
   - `no_answer`: vuelve al paso 1 del bucle.
   - `typed`: respondió por escrito; su mensaje te llega aparte. Tómalo como su respuesta.
+  - `choose_microphone`: ve a **Micrófono** y después repite la pregunta con `ask`.
   - `exit`: ve a **Salida**.
   - `paused`: ve a **Pausa**.
 - Para una confirmación simple de sí o no, usa `ask` con las opciones "Sí" y "No".

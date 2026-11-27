@@ -15,6 +15,8 @@ describe('conversación compartida entre agentes', () => {
     const command = createClaudeConverseCommand();
     expect(command).toMatch(/^---\ndescription:/);
     expect(command).toContain('allowed-tools: mcp__plugin_claudoice_claudoice__start_voice');
+    expect(command).toContain('mcp__plugin_claudoice_claudoice__set_microphone');
+    expect(command).toContain('## Micrófono');
     expect(command).toContain('**Claude:**');
     expect(command).toContain('No lo repitas por texto: el plugin ya lo muestra en la terminal.');
     expect(command).toContain('Escriba /claudoice:converse para retomarla.');

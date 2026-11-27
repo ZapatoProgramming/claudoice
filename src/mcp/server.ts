@@ -7,19 +7,21 @@ import { createAsk, type Ask } from '../core/ask.js';
 import { VoiceError, messageOf } from '../core/errors.js';
 import type { Listen } from '../core/listen.js';
 import { createMemoryLockHub } from '../core/memory-lock.js';
+import type { MicrophoneSelector } from '../core/microphone.js';
 import type { SessionLock, TypedInput, VoiceResource } from '../core/ports.js';
 import type { Speak } from '../core/speak.js';
 import { createVoiceSession, type VoiceSession } from '../core/voice-session.js';
 import {
   askInputShape,
   listenInputShape,
+  setMicrophoneInputShape,
   speakInputShape,
   startVoiceInputShape,
   transcriptPathInputShape,
 } from './schemas.js';
 
 export const SERVER_NAME = 'claudoice';
-export const SERVER_VERSION = '0.2.0';
+export const SERVER_VERSION = '0.3.0';
 
 export const SERVER_INSTRUCTIONS = createServerInstructions();
 
@@ -50,6 +52,8 @@ export interface VoiceServerOptions extends VoiceMcpServerOptions {
   readonly releaseDelayMs?: number;
   /** Tiempo sin operaciones de voz tras el que se liberan los recursos aunque no se llame a end_voice. Por defecto, 0 (nunca). */
   readonly idleReleaseMs?: number;
+  /** Qué micrófono escucha. Sin él, nunca se pregunta y `set_microphone` devuelve un error. */
+  readonly microphone?: MicrophoneSelector;
 }
 
 /** Atajo compatible para consumidores que quieren componer la sesión y el servidor en una llamada. */
@@ -63,6 +67,7 @@ export function createVoiceServer(options: VoiceServerOptions): McpServer {
     resources: options.resources,
     releaseDelayMs: options.releaseDelayMs,
     idleReleaseMs: options.idleReleaseMs,
+    microphone: options.microphone,
   });
   return createVoiceMcpServer(session, options);
 }
@@ -116,7 +121,9 @@ export function createVoiceMcpServer(session: VoiceSession, options: VoiceMcpSer
       description:
         'Llámalo al empezar una conversación por voz. Devuelve JSON: {"status":"started"} si la voz es de este chat, ' +
         'o {"status":"busy","owner":{"label":"…","activeForMinutes":4}} si otro chat la está usando. ' +
-        'En ese caso pregunta al usuario por texto si quiere pausarla allí y, si acepta, vuelve a llamar con takeover: true.',
+        'En ese caso pregunta al usuario por texto si quiere pausarla allí y, si acepta, vuelve a llamar con takeover: true. ' +
+        'Si "started" trae "chooseMicrophone":{"available":[…],"last":"…"}, hay varios micrófonos: ' +
+        'pregunta por texto cuál usar y llama a set_microphone antes de escuchar.',
       inputSchema: startVoiceInputShape,
     },
     async ({ takeover }) => toToolResult(async () => JSON.stringify(await session.start({ takeover }))),
@@ -136,6 +143,19 @@ export function createVoiceMcpServer(session: VoiceSession, options: VoiceMcpSer
   );
 
   server.registerTool(
+    'set_microphone',
+    {
+      title: 'Elegir el micrófono',
+      description:
+        'Escucha a partir de ahora por el micrófono con ese nombre (uno de "available" en chooseMicrophone o ' +
+        'choose_microphone). Pregúntale antes al usuario cuál quiere. Devuelve {"status":"ok","microphone":"…"} o ' +
+        '{"status":"not_found","available":[…]} si ya no está conectado: vuelve a preguntar con esa lista.',
+      inputSchema: setMicrophoneInputShape,
+    },
+    async ({ name }) => toToolResult(async () => JSON.stringify(await session.selectMicrophone(name))),
+  );
+
+  server.registerTool(
     'listen',
     {
       title: 'Escuchar al usuario',
@@ -144,7 +164,8 @@ export function createVoiceMcpServer(session: VoiceSession, options: VoiceMcpSer
         '{"status":"ok","text":"…"} con lo que dijo, {"status":"no_speech"} si nadie habló, ' +
         '{"status":"exit","text":"…"} si pidió terminar, {"status":"input_paused"} si el host detectó texto, ' +
         '{"status":"typed"} si el usuario envió un mensaje escrito (te llega aparte: atiéndelo como si lo hubiera dicho), ' +
-        'o {"status":"paused"} si otro chat tomó la voz.',
+        '{"status":"choose_microphone","available":[…],"lost":"…"} si no hay micrófono elegido o el elegido se desconectó ' +
+        '(pregunta por texto cuál usar y llama a set_microphone), o {"status":"paused"} si otro chat tomó la voz.',
       inputSchema: { ...listenInputShape, ...typedInputShape },
     },
     async ({ maxSeconds, transcriptPath }, extra) =>
@@ -180,7 +201,8 @@ export function createVoiceMcpServer(session: VoiceSession, options: VoiceMcpSer
         '{"status":"selected","option":2,"label":"…","text":"…"}; {"status":"unclear","text":"…"} si no encaja ' +
         'con una única opción (interpreta el texto o confirma); {"status":"no_answer"}; ' +
         '{"status":"exit","text":"…"} si pidió terminar; {"status":"typed"} si respondió por escrito ' +
-        '(el mensaje te llega aparte); o {"status":"paused"} si otro chat tomó la voz. ' +
+        '(el mensaje te llega aparte); {"status":"choose_microphone",…} como en listen; ' +
+        'o {"status":"paused"} si otro chat tomó la voz. ' +
         'Úsalo en lugar de un selector de la terminal durante la conversación por voz.',
       inputSchema: { ...askInputShape, ...typedInputShape },
     },

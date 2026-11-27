@@ -4,6 +4,7 @@ import { PassThrough } from 'node:stream';
 import { describe, expect, it, vi } from 'vitest';
 import {
   DEFAULT_MIC_DEVICE,
+  avfoundationAudioDevice,
   describeMicInput,
   ffmpegMic,
   listAvfoundationInputs,
@@ -89,6 +90,52 @@ describe('ffmpegMic', () => {
         '-ac', '1', '-ar', '16000', '-f', 's16le', 'pipe:1'],
       { stdio: ['ignore', 'pipe', 'pipe'] },
     );
+  });
+
+  it('con una función, consulta el dispositivo al abrir el micrófono, no al crearlo', async () => {
+    const { spawn, spawnFake, child } = fakeFfmpeg();
+    let device = avfoundationAudioDevice('AirPods');
+    const mic = ffmpegMic({ device: () => device }, { spawn });
+    device = avfoundationAudioDevice('Micrófono del MacBook Air');
+
+    const iterator = mic.frames()[Symbol.asyncIterator]();
+    const next = iterator.next();
+    child.stdout.write(Buffer.from([0x01, 0x00]));
+    await next;
+    await iterator.return?.();
+
+    expect(spawnFake).toHaveBeenCalledWith(
+      'ffmpeg',
+      ['-hide_banner', '-loglevel', 'error', '-nostdin', '-f', 'avfoundation', '-i', ':Micrófono del MacBook Air',
+        '-ac', '1', '-ar', '16000', '-f', 's16le', 'pipe:1'],
+      { stdio: ['ignore', 'pipe', 'pipe'] },
+    );
+  });
+
+  it('si deja de llegar audio, detiene ffmpeg y avisa de que el micrófono puede haberse desconectado', async () => {
+    const { spawn, child } = fakeFfmpeg();
+    const iterator = ffmpegMic({ device: ':AirPods', stallMs: 20 }, { spawn }).frames()[Symbol.asyncIterator]();
+    const first = iterator.next();
+    child.stdout.write(Buffer.from([0x01, 0x00]));
+    await first;
+
+    await expect(iterator.next()).rejects.toMatchObject({
+      code: 'MIC_UNAVAILABLE',
+      message: expect.stringMatching(/":AirPods" dejó de enviar audio/),
+    });
+    expect(child.kill).toHaveBeenCalledWith('SIGTERM');
+  });
+
+  it('no da el micrófono por perdido antes del primer audio: el permiso de micrófono puede tardar', async () => {
+    const { spawn, child } = fakeFfmpeg();
+    const iterator = ffmpegMic({ stallMs: 10 }, { spawn }).frames()[Symbol.asyncIterator]();
+    const next = iterator.next();
+    await new Promise((resolve) => setTimeout(resolve, 40));
+
+    expect(child.kill).not.toHaveBeenCalled();
+    child.stdout.write(Buffer.from([0x01, 0x00]));
+    await next;
+    await iterator.return?.();
   });
 
   it('convierte bytes little-endian a muestras, arrastrando bytes sueltos entre trozos', async () => {

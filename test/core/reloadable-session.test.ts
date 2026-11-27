@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 import type { AskResult } from '../../src/core/ask.js';
 import { VoiceError } from '../../src/core/errors.js';
 import type { ListenResult } from '../../src/core/listen.js';
+import type { SelectMicrophoneResult } from '../../src/core/microphone.js';
 import { createReloadableSession } from '../../src/core/reloadable-session.js';
 import type { DisposableVoiceSession, InputMode, Spoken, StartResult } from '../../src/core/voice-session.js';
 
@@ -27,6 +28,10 @@ function fakeSession(name: string, log: string[]) {
       return { status: 'ok' };
     }),
     ask: vi.fn(async (): Promise<AskResult> => ({ status: 'no_answer' })),
+    selectMicrophone: vi.fn(async (microphone: string): Promise<SelectMicrophoneResult> => {
+      log.push(`${name}.selectMicrophone ${microphone}`);
+      return { status: 'ok', microphone };
+    }),
     dispose: vi.fn(async () => {
       log.push(`${name}.dispose`);
     }),

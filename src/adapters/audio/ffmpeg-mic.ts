@@ -11,12 +11,26 @@ import { setupHint } from '../shared/paths.js';
  */
 export const DEFAULT_MIC_DEVICE = ':default';
 
+/**
+ * Sin audio durante este tiempo, el micrófono se da por perdido. Con un dispositivo que se desconecta (unos auriculares
+ * Bluetooth), avfoundation deja de entregar audio sin que ffmpeg termine: la escucha esperaría para siempre.
+ */
+export const DEFAULT_MIC_STALL_MS = 5_000;
+
 export interface FfmpegMicConfig {
   readonly binary?: string;
-  /** Entrada avfoundation: ":default" es el micrófono del sistema. Lista: ffmpeg -f avfoundation -list_devices true -i "" */
-  readonly device?: string;
+  /**
+   * Entrada avfoundation: ":default" es el micrófono del sistema. Lista: ffmpeg -f avfoundation -list_devices true -i ""
+   * Una función se consulta cada vez que se abre el micrófono: así se cambia de micrófono sin recomponer la fuente.
+   */
+  readonly device?: string | (() => string);
   readonly sampleRate?: number;
+  /** Ver `DEFAULT_MIC_STALL_MS`. Solo cuenta desde el primer audio: el permiso de micrófono puede tardar en concederse. */
+  readonly stallMs?: number;
 }
+
+/** `-i` de avfoundation para un micrófono por su nombre (sin vídeo: empieza por ":"). */
+export const avfoundationAudioDevice = (name: string) => `:${name}`;
 
 export interface FfmpegMicDeps {
   readonly spawn?: typeof spawn;
@@ -25,13 +39,14 @@ export interface FfmpegMicDeps {
 /** Micrófono de macOS vía ffmpeg (avfoundation) → PCM16 mono por stdout. */
 export function ffmpegMic(config: FfmpegMicConfig = {}, deps: FfmpegMicDeps = {}): AudioSource {
   const binary = config.binary ?? 'ffmpeg';
-  const device = config.device ?? DEFAULT_MIC_DEVICE;
   const sampleRate = config.sampleRate ?? PCM_SAMPLE_RATE;
+  const stallMs = config.stallMs ?? DEFAULT_MIC_STALL_MS;
   const spawnProcess = deps.spawn ?? spawn;
 
   return {
     async *frames({ signal } = {}) {
       throwIfAborted(signal);
+      const device = (typeof config.device === 'function' ? config.device() : config.device) ?? DEFAULT_MIC_DEVICE;
 
       const child = spawnProcess(
         binary,
@@ -56,9 +71,20 @@ export function ffmpegMic(config: FfmpegMicConfig = {}, deps: FfmpegMicDeps = {}
       const stop = () => child.kill('SIGTERM');
       signal?.addEventListener('abort', stop, { once: true });
 
+      let stalled = false;
+      let stallTimer: ReturnType<typeof setTimeout> | undefined;
+      const watchStall = () => {
+        clearTimeout(stallTimer);
+        stallTimer = setTimeout(() => {
+          stalled = true;
+          stop();
+        }, stallMs);
+      };
+
       try {
         let carry: Buffer = Buffer.alloc(0);
         for await (const chunk of child.stdout as AsyncIterable<Buffer>) {
+          watchStall();
           const bytes = carry.length > 0 ? Buffer.concat([carry, chunk]) : chunk;
           const usable = bytes.length - (bytes.length % 2);
           carry = bytes.subarray(usable);
@@ -73,6 +99,12 @@ export function ffmpegMic(config: FfmpegMicConfig = {}, deps: FfmpegMicDeps = {}
 
         const code = await exited;
         throwIfAborted(signal);
+        if (stalled) {
+          throw new VoiceError(
+            'MIC_UNAVAILABLE',
+            `El micrófono "${device}" dejó de enviar audio durante ${Math.round(stallMs / 1000)} s: puede que se haya desconectado.`,
+          );
+        }
         if (spawnError?.code === 'ENOENT') {
           throw new VoiceError(
             'MIC_UNAVAILABLE',
@@ -86,6 +118,7 @@ export function ffmpegMic(config: FfmpegMicConfig = {}, deps: FfmpegMicDeps = {}
           { cause: spawnError },
         );
       } finally {
+        clearTimeout(stallTimer);
         signal?.removeEventListener('abort', stop);
         if (child.exitCode === null && child.signalCode === null) child.kill('SIGTERM');
       }

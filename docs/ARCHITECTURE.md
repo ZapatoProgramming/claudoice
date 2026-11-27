@@ -107,6 +107,25 @@ arm / listen ──► esos 150 ms entran primero: calibran endpointer y puerta,
 - **Se cierra** en `end_voice`, al encontrar la voz ocupada o perderla durante una operación, si `listen` descubre que otro chat la usó entretanto, al cancelar una escucha y tras 60 s sin ninguna escucha en curso.
 - **La voz de Claude no entra**: mientras suena no hay lector, así que se descarta. Cuando `speak` arma, el tramo reciente es posterior a la voz: afplay sale 0,2–0,4 s después del final del audio y `speak` espera 100 ms más.
 
+### Qué micrófono (`MicrophoneSelector`, `src/core/microphone.ts`)
+
+Con `CLAUDOICE_MIC_DEVICE=ask` (por defecto) el usuario elige el micrófono por su nombre; un índice cambia de sitio cuando aparece otro dispositivo. La selección vive en `main.ts`, fuera de la sesión: sobrevive a que el `.env` cambie y la sesión se recomponga. `ffmpegMic` consulta el dispositivo cada vez que abre el micrófono.
+
+```
+start_voice ─► begin(): olvida la elección anterior y lista las entradas
+               ├─ una sola ─► elegida; el micrófono se abre como siempre
+               └─ varias ───► {"status":"started","chooseMicrophone":{"available","last"}}; no se abre ninguno
+set_microphone(name) ─► cierra el micrófono abierto y abre el elegido
+listen / ask con la pregunta pendiente ─► {"status":"choose_microphone",…} sin grabar ni hablar
+listen / ask ─► MIC_UNAVAILABLE ─► ¿el elegido sigue conectado?
+                                   ├─ sí → el error llega tal cual
+                                   └─ no → {"status":"choose_microphone","available","lost"}
+```
+
+- **La pregunta se hace por texto**, con el selector del host (o el diálogo del plugin TUI de OpenCode), nunca con `ask`: sin micrófono elegido no se podría oír la respuesta.
+- **Desconexión sin error**: al desconectar unos auriculares, avfoundation puede dejar de entregar audio sin que ffmpeg termine. `ffmpegMic` lo da por perdido tras 5 s sin audio (`DEFAULT_MIC_STALL_MS`), contados desde el primer audio porque el permiso de micrófono puede tardar en concederse.
+- Con la pregunta pendiente, `speak` habla (para avisar de la desconexión) pero no abre ni arma el micrófono.
+
 ### Escucha armada (`listen.arm` / `listen.disarm`)
 
 Entre que `speak` termina y el modelo llama a `listen` pasan varios segundos: el modelo tiene que generar su turno. Si el micrófono esperara a esa llamada, el usuario oiría el tink tarde. Por eso la sesión arma la escucha al terminar `speak`:

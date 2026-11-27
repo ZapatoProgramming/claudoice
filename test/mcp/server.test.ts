@@ -6,6 +6,7 @@ import { claudeCodeAgent, opencodeAgent } from '../../src/agents/profile.js';
 import { VoiceError } from '../../src/core/errors.js';
 import type { Listen, ListenRequest } from '../../src/core/listen.js';
 import { createMemoryLockHub } from '../../src/core/memory-lock.js';
+import { createMicrophoneSelection } from '../../src/core/microphone.js';
 import type { SessionLock } from '../../src/core/ports.js';
 import type { Speak, SpeakRequest } from '../../src/core/speak.js';
 import type { VoiceSession } from '../../src/core/voice-session.js';
@@ -45,7 +46,15 @@ describe('createVoiceServer', () => {
     const client = await connect(okListen, okSpeak);
 
     const { tools } = await client.listTools();
-    expect(tools.map((tool) => tool.name).sort()).toEqual(['ask', 'end_voice', 'listen', 'set_input_mode', 'speak', 'start_voice']);
+    expect(tools.map((tool) => tool.name).sort()).toEqual([
+      'ask',
+      'end_voice',
+      'listen',
+      'set_input_mode',
+      'set_microphone',
+      'speak',
+      'start_voice',
+    ]);
     expect(client.getInstructions()).toContain('breve');
     expect(client.getInstructions()).not.toContain('/claudoice:converse');
   });
@@ -88,6 +97,7 @@ describe('createVoiceServer', () => {
       listen: vi.fn<VoiceSession['listen']>(async () => ({ status: 'ok', text: 'hola' })),
       speak: vi.fn<VoiceSession['speak']>(async () => ({ status: 'ok' })),
       ask: vi.fn<VoiceSession['ask']>(async () => ({ status: 'selected', option: 1, label: 'Sí', text: 'sí' })),
+      selectMicrophone: vi.fn<VoiceSession['selectMicrophone']>(async (microphone) => ({ status: 'ok', microphone })),
     } satisfies VoiceSession;
     const client = await connectServer(createVoiceMcpServer(session, { agent: opencodeAgent }));
 
@@ -109,6 +119,42 @@ describe('createVoiceServer', () => {
     );
     await client.callTool({ name: 'end_voice', arguments: {} });
     expect(session.end).toHaveBeenCalledOnce();
+    await client.callTool({ name: 'set_microphone', arguments: { name: 'AirPods' } });
+    expect(session.selectMicrophone).toHaveBeenCalledWith('AirPods');
+  });
+
+  it('con varios micrófonos, start_voice pide elegir y set_microphone lo elige antes de escuchar', async () => {
+    const listen = vi.fn(okListen);
+    const microphone = createMicrophoneSelection({ list: async () => ['Micrófono del MacBook Air', 'AirPods'] });
+    const client = await connectServer(createVoiceServer({ listen, speak: okSpeak, microphone, lockCheckIntervalMs: 5 }));
+
+    expect(jsonOf(await client.callTool({ name: 'start_voice', arguments: {} }))).toEqual({
+      status: 'started',
+      chooseMicrophone: { available: ['Micrófono del MacBook Air', 'AirPods'] },
+    });
+    expect(jsonOf(await client.callTool({ name: 'listen', arguments: {} }))).toEqual({
+      status: 'choose_microphone',
+      available: ['Micrófono del MacBook Air', 'AirPods'],
+    });
+    expect(listen).not.toHaveBeenCalled();
+
+    expect(jsonOf(await client.callTool({ name: 'set_microphone', arguments: { name: 'iPhone' } }))).toEqual({
+      status: 'not_found',
+      available: ['Micrófono del MacBook Air', 'AirPods'],
+    });
+    expect(jsonOf(await client.callTool({ name: 'set_microphone', arguments: { name: 'AirPods' } }))).toEqual({
+      status: 'ok',
+      microphone: 'AirPods',
+    });
+    expect(jsonOf(await client.callTool({ name: 'listen', arguments: {} }))).toEqual({ status: 'ok', text: 'hola' });
+  });
+
+  it('set_microphone sin selección de micrófono devuelve un error de configuración', async () => {
+    const client = await connect(okListen, okSpeak);
+
+    const result = await client.callTool({ name: 'set_microphone', arguments: { name: 'AirPods' } });
+    expect(result.isError).toBe(true);
+    expect(textOf(result)).toMatch(/^\[CONFIG_INVALID\]/);
   });
 
   describe('mensajes escritos', () => {
@@ -120,6 +166,7 @@ describe('createVoiceServer', () => {
         listen: vi.fn<VoiceSession['listen']>(async () => ({ status: 'typed' })),
         speak: vi.fn<VoiceSession['speak']>(async () => ({ status: 'ok' })),
         ask: vi.fn<VoiceSession['ask']>(async () => ({ status: 'typed' })),
+        selectMicrophone: vi.fn<VoiceSession['selectMicrophone']>(async (microphone) => ({ status: 'ok', microphone })),
       } satisfies VoiceSession;
     }
     const schemaOf = async (client: Client, name: string) =>

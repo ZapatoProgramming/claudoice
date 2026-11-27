@@ -2,6 +2,7 @@ import type { TuiPlugin, TuiPluginModule, TuiPromptProps, TuiPromptRef } from '@
 import { createComponent, createRenderEffect, createRoot, createSignal, onCleanup } from 'solid-js';
 import { createNativeConversation, type NativeConversation } from '../../core/native-conversation.js';
 import { messageOf } from '../../core/errors.js';
+import type { MicrophoneChoice } from '../../core/microphone.js';
 import { connectVoiceBridge, type OpenCodeVoiceBridge } from './bridge.js';
 import { spokenText } from './spoken-text.js';
 
@@ -233,6 +234,34 @@ const tui: TuiPlugin = async (api, options) => {
     });
   }
 
+  /** Sin micrófono elegido Claudoice no escucha: se pregunta en un diálogo, nunca por voz. */
+  function chooseMicrophone(choice: MicrophoneChoice, signal: AbortSignal): Promise<string | undefined> {
+    return new Promise((resolve) => {
+      let done = false;
+      const finish = (name?: string) => {
+        if (done) return;
+        done = true;
+        signal.removeEventListener('abort', abort);
+        api.ui.dialog.clear();
+        resolve(name);
+      };
+      const abort = () => finish();
+      if (signal.aborted) return finish();
+      signal.addEventListener('abort', abort, { once: true });
+      const DialogSelect = api.ui.DialogSelect<string>;
+      api.ui.dialog.replace(() => createComponent(DialogSelect, {
+        title: choice.lost ? `Se ha desconectado ${choice.lost}. ¿Qué micrófono uso?` : '¿Qué micrófono uso?',
+        options: choice.available.map((name) => ({
+          title: name,
+          value: name,
+          ...(name === choice.last ? { description: 'El de la última vez' } : {}),
+        })),
+        current: choice.last,
+        onSelect: (option) => finish(option.value),
+      }), () => finish());
+    });
+  }
+
   async function toggle() {
     api.ui.dialog.clear();
     const input = editor();
@@ -273,6 +302,15 @@ const tui: TuiPlugin = async (api, options) => {
         result = await bridge.start(true);
       }
       if (result.status !== 'started') throw new Error('No se pudo reservar la voz.');
+      if (result.chooseMicrophone) {
+        const name = await chooseMicrophone(result.chooseMicrophone, signal);
+        const selected = name ? await bridge.selectMicrophone(name) : undefined;
+        if (selected?.status !== 'ok') {
+          await bridge.end();
+          if (name) notice(`${name} ya no está conectado. Vuelva a activar /claudoice para elegir otro.`);
+          return;
+        }
+      }
       signal.throwIfAborted();
       if (currentSession() !== id) throw new Error('La conversación cambió durante el arranque.');
 
@@ -281,6 +319,7 @@ const tui: TuiPlugin = async (api, options) => {
         sendText: (text) => sendText(id, text),
         onError: report,
         onPaused: () => notice('Otra conversación tomó la voz. Use /claudoice para retomarla.'),
+        chooseMicrophone,
       });
       conversation.submitted();
       const current: ActiveConversation = {

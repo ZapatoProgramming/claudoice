@@ -74,13 +74,13 @@ describe('createDotEnv', () => {
 });
 
 describe('parseAppConfig', () => {
-  it('usa Whisper, ElevenLabs, español y 2 s de silencio por defecto', () => {
+  it('usa Whisper, ElevenLabs, español, 2 s de silencio y pregunta el micrófono por defecto', () => {
     expect(parseAppConfig({})).toEqual({
       stt: 'whisper-cpp',
       tts: 'elevenlabs',
       language: 'es',
       silenceMs: 2_000,
-      micDevice: ':default',
+      micDevice: 'ask',
       cueSound: MACOS_TINK,
       keepWarmMs: 5 * 60_000,
     });
@@ -102,6 +102,11 @@ describe('parseAppConfig', () => {
       CLAUDOICE_CUE: 'none',
     });
     expect(config).toMatchObject({ tts: 'macos-say', silenceMs: 1_500, micDevice: ':1', cueSound: null });
+  });
+
+  it('un CLAUDOICE_MIC_DEVICE vacío equivale a preguntar el micrófono', () => {
+    expect(parseAppConfig({ CLAUDOICE_MIC_DEVICE: '' }).micDevice).toBe('ask');
+    expect(parseAppConfig({ CLAUDOICE_MIC_DEVICE: ':default' }).micDevice).toBe(':default');
   });
 
   it('ignora variables vacías', () => {

@@ -1,3 +1,4 @@
+import type { MicrophoneChoice } from './microphone.js';
 import type { InputMode, VoiceSession } from './voice-session.js';
 
 /** El host conserva su editor y el envío de mensajes; este controlador solo coordina la voz. */
@@ -7,7 +8,7 @@ export interface NativeInputState {
   readonly busy: boolean;
 }
 
-export type NativeVoice = Pick<VoiceSession, 'listen' | 'speak' | 'setInputMode' | 'end'> & {
+export type NativeVoice = Pick<VoiceSession, 'listen' | 'speak' | 'setInputMode' | 'end' | 'selectMicrophone'> & {
   close(): Promise<void>;
 };
 
@@ -24,8 +25,15 @@ export interface NativeConversationOptions {
   readonly sendText: (text: string) => Promise<void>;
   readonly onError: (error: unknown) => void;
   readonly onPaused: () => void;
+  /**
+   * Pregunta al usuario qué micrófono usar (hay varios, o el elegido se desconectó). Resuelve con el nombre elegido,
+   * o sin él si no quiso elegir: entonces la conversación termina. Se cancela con `signal` al detenerla.
+   */
+  readonly chooseMicrophone?: (choice: MicrophoneChoice, signal: AbortSignal) => Promise<string | undefined>;
   readonly greeting?: string;
 }
+
+export const NO_MICROPHONE_MESSAGE = 'No hay ningún micrófono conectado.';
 
 /** Una única operación de audio a la vez. Un borrador invalida hasta las transcripciones que llegan tarde. */
 export function createNativeConversation(options: NativeConversationOptions): NativeConversation {
@@ -36,7 +44,7 @@ export function createNativeConversation(options: NativeConversationOptions): Na
   let revision = 0;
   let notification = 0;
   let wake: (() => void) | undefined;
-  let operation: { kind: 'listen' | 'speak'; controller: AbortController } | undefined;
+  let operation: { kind: 'listen' | 'speak' | 'choose'; controller: AbortController } | undefined;
   let mode: InputMode | undefined;
   const replies = options.greeting ? [options.greeting] : [];
 
@@ -55,6 +63,31 @@ export function createNativeConversation(options: NativeConversationOptions): Na
     await voice.setInputMode(next);
     mode = next;
   };
+
+  /** Elige micrófono hasta que el servidor lo acepte. Sin elección, la conversación no puede seguir escuchando. */
+  async function pickMicrophone(choice: MicrophoneChoice): Promise<boolean> {
+    let current = choice;
+    for (;;) {
+      if (current.available.length === 0) throw new Error(NO_MICROPHONE_MESSAGE);
+      let name: string | undefined;
+      if (current.available.length === 1) {
+        name = current.available[0];
+      } else {
+        if (!options.chooseMicrophone) return false;
+        const controller = new AbortController();
+        operation = { kind: 'choose', controller };
+        try {
+          name = await options.chooseMicrophone(current, controller.signal);
+        } finally {
+          operation = undefined;
+        }
+      }
+      if (!name || !active) return false;
+      const result = await voice.selectMicrophone(name);
+      if (result.status === 'ok') return true;
+      current = { available: result.available };
+    }
+  }
 
   async function run(): Promise<void> {
     try {
@@ -99,6 +132,11 @@ export function createNativeConversation(options: NativeConversationOptions): Na
         if (result.status === 'paused') {
           options.onPaused();
           break;
+        }
+        if (result.status === 'choose_microphone') {
+          await setMode('text');
+          if (!active || !await pickMicrophone(result)) break;
+          continue;
         }
         if (result.status === 'exit') {
           await setMode('text');

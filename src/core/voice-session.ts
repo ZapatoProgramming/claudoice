@@ -1,6 +1,7 @@
 import type { Ask, AskRequest, AskResult } from './ask.js';
-import { throwIfAborted } from './errors.js';
+import { VoiceError, throwIfAborted } from './errors.js';
 import type { Listen, ListenRequest, ListenResult } from './listen.js';
+import type { MicrophoneChoice, MicrophoneSelector, SelectMicrophoneResult } from './microphone.js';
 import type { LockOwner, SessionLock, TypedInput, VoiceResource } from './ports.js';
 import type { Speak, SpeakRequest } from './speak.js';
 
@@ -19,8 +20,18 @@ export interface Paused {
 }
 
 export type StartResult =
-  | { readonly status: 'started'; readonly tookOverFrom?: OwnerInfo }
+  | {
+    readonly status: 'started';
+    readonly tookOverFrom?: OwnerInfo;
+    /** Hay varios micrófonos: el usuario elige uno con `selectMicrophone` antes de que se le escuche. */
+    readonly chooseMicrophone?: MicrophoneChoice;
+  }
   | { readonly status: 'busy'; readonly owner: OwnerInfo };
+
+/** No hay micrófono elegido (o el elegido se desconectó): hay que preguntar cuál usar antes de escuchar. */
+export interface ChooseMicrophone extends MicrophoneChoice {
+  readonly status: 'choose_microphone';
+}
 
 export interface Spoken {
   readonly status: 'ok';
@@ -55,9 +66,11 @@ export interface VoiceSession {
   start(options?: { readonly takeover?: boolean }): Promise<StartResult>;
   end(): Promise<void>;
   setInputMode(mode: InputMode): Promise<void>;
-  listen(request?: ListenRequest & TypedInputRequest): Promise<ListenResult | Paused | InputPaused | Typed>;
+  listen(request?: ListenRequest & TypedInputRequest): Promise<ListenResult | Paused | InputPaused | Typed | ChooseMicrophone>;
   speak(request: SessionSpeakRequest): Promise<Spoken | Paused>;
-  ask(request: AskRequest & TypedInputRequest): Promise<AskResult | Paused | InputPaused | Typed>;
+  ask(request: AskRequest & TypedInputRequest): Promise<AskResult | Paused | InputPaused | Typed | ChooseMicrophone>;
+  /** Escucha a partir de ahora por el micrófono con ese nombre. */
+  selectMicrophone(name: string): Promise<SelectMicrophoneResult>;
 }
 
 /** La sesión que compone el host, que puede desecharla para sustituirla por otra (p. ej., al cambiar la configuración). */
@@ -91,6 +104,8 @@ export interface VoiceSessionOptions {
    * Por defecto 0: desactivado.
    */
   readonly idleReleaseMs?: number;
+  /** Qué micrófono escucha. Sin él, el que decida la fuente de audio y nunca se pregunta. */
+  readonly microphone?: MicrophoneSelector;
   readonly now?: () => number;
 }
 
@@ -104,9 +119,26 @@ export function createVoiceSession(options: VoiceSessionOptions): DisposableVoic
   const idleCheckIntervalMs = options.idleCheckIntervalMs ?? DEFAULT_IDLE_CHECK_MS;
   const idleReleaseMs = options.idleReleaseMs ?? 0;
   const now = options.now ?? Date.now;
-  const { lock } = options;
+  const { lock, microphone } = options;
   const resources = options.resources ?? [];
   let inputMode: InputMode = 'voice';
+
+  /** El micrófono puede abrirse: se escucha por voz y ya se sabe cuál. */
+  const micReady = () => inputMode === 'voice' && !microphone?.pending();
+  const choose = (choice: MicrophoneChoice): ChooseMicrophone => ({ status: 'choose_microphone', ...choice });
+
+  /** Si el micrófono elegido se desconectó, se pregunta por otro en lugar de terminar la conversación con un error. */
+  async function orChooseMicrophone<T>(run: () => Promise<T>): Promise<T | ChooseMicrophone> {
+    try {
+      return await run();
+    } catch (error) {
+      if (!microphone || !(error instanceof VoiceError) || error.code !== 'MIC_UNAVAILABLE') throw error;
+      const choice = await microphone.lost().catch(() => undefined);
+      if (!choice) throw error;
+      await options.listen.close?.();
+      return choose(choice);
+    }
+  }
   let inputRevision = 0;
   let closingInput: Promise<void> = Promise.resolve();
   const captures = new Set<AbortController>();
@@ -313,9 +345,18 @@ export function createVoiceSession(options: VoiceSessionOptions): DisposableVoic
       keepResources();
       warmUpResources();
       releaseWhenIdle();
+      const before = microphone?.chosen();
+      const choice = await microphone?.begin().catch(() => undefined);
+      // Si cambia el micrófono, lo que tenía abierto el anterior ya no vale.
+      if (microphone && microphone.chosen() !== before) await options.listen.close?.();
       // El micrófono queda abierto toda la sesión: así la señal suena en cuanto Claude termina de hablar.
-      if (inputMode === 'voice') options.listen.open?.();
-      return result.previous ? { status: 'started', tookOverFrom: info(result.previous) } : { status: 'started' };
+      // Con la pregunta pendiente no se abre: grabaría del que no es.
+      if (micReady()) options.listen.open?.();
+      return {
+        status: 'started',
+        ...(result.previous ? { tookOverFrom: info(result.previous) } : {}),
+        ...(choice ? { chooseMicrophone: choice } : {}),
+      };
     },
 
     async end() {
@@ -335,9 +376,11 @@ export function createVoiceSession(options: VoiceSessionOptions): DisposableVoic
       // Lo que oyó el micrófono no vale si entretanto otro chat usó la voz: sería su conversación.
       const mine = await lock.isMine().catch(() => true);
       if (!mine) await options.listen.close?.();
-      return exclusive(signal, (signal) => {
+      return exclusive(signal, async (signal) => {
         throwIfAborted(signal);
-        return options.listen({ ...request, signal });
+        const pending = microphone?.pending();
+        if (pending) return choose(pending);
+        return orChooseMicrophone(() => options.listen({ ...request, signal }));
       });
     })),
 
@@ -345,22 +388,37 @@ export function createVoiceSession(options: VoiceSessionOptions): DisposableVoic
       // Lo armado grabaría la propia voz de Claude. El micrófono sigue abierto, descartando lo que oye.
       options.listen.disarm?.();
       const result = await exclusive(request.signal, async (signal): Promise<Spoken> => {
-        if (inputMode === 'voice') options.listen.open?.();
+        if (micReady()) options.listen.open?.();
         await options.speak({ ...request, signal });
         return { status: 'ok' };
       });
       // El usuario oye la señal en cuanto Claude calla, sin esperar a que el modelo pida `listen`.
-      if (result.status === 'ok' && listenAfter && inputMode === 'voice') options.listen.arm?.();
+      if (result.status === 'ok' && listenAfter && micReady()) options.listen.arm?.();
       return result;
     },
 
     ask: ({ typedInput, ...request }) => interruptible(typedInput, request.signal, (signal) => capture(signal, (signal) => {
       options.listen.disarm?.();
-      return exclusive(signal, (signal) => {
+      return exclusive(signal, async (signal) => {
         throwIfAborted(signal);
+        // Sin micrófono elegido, la pregunta se leería en voz alta sin poder oír la respuesta.
+        const pending = microphone?.pending();
+        if (pending) return choose(pending);
         options.listen.open?.();
-        return options.ask({ ...request, signal });
+        return orChooseMicrophone(() => options.ask({ ...request, signal }));
       });
     })),
+
+    async selectMicrophone(name) {
+      if (!microphone) throw new VoiceError('CONFIG_INVALID', 'Este servidor no permite elegir el micrófono.');
+      const before = microphone.chosen();
+      const result = await microphone.select(name);
+      if (result.status === 'ok' && result.microphone !== before) {
+        // El micrófono abierto es el anterior: se cierra para que la siguiente escucha abra el elegido.
+        await options.listen.close?.();
+        if (micReady() && (await lock.isMine().catch(() => false))) options.listen.open?.();
+      }
+      return result;
+    },
   };
 }

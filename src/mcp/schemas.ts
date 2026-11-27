@@ -41,6 +41,14 @@ export const speakInputShape = {
     ),
 };
 
+export const setMicrophoneInputShape = {
+  name: z
+    .string()
+    .min(1)
+    .max(200)
+    .describe('Nombre exacto del micrófono, tal como aparece en `available`.'),
+};
+
 export const startVoiceInputShape = {
   takeover: z
     .boolean()

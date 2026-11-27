@@ -62,6 +62,7 @@ export {
 } from './core/listen.js';
 export { DEFAULT_SETTLE_MS, createSpeak, type Speak, type SpeakOptions, type SpeakRequest } from './core/speak.js';
 export {
+  NO_MICROPHONE_MESSAGE,
   createNativeConversation,
   type NativeConversation,
   type NativeConversationOptions,
@@ -87,9 +88,19 @@ export {
 } from './core/ask.js';
 export { createMemoryLockHub, type MemoryLockHub } from './core/memory-lock.js';
 export {
+  ASK_MIC_DEVICE,
+  createMicrophoneSelection,
+  type MicrophoneChoice,
+  type MicrophoneSelection,
+  type MicrophoneSelectionOptions,
+  type MicrophoneSelector,
+  type SelectMicrophoneResult,
+} from './core/microphone.js';
+export {
   DEFAULT_IDLE_CHECK_MS,
   DEFAULT_LOCK_CHECK_MS,
   createVoiceSession,
+  type ChooseMicrophone,
   type DisposableVoiceSession,
   type OwnerInfo,
   type InputMode,
@@ -168,6 +179,8 @@ export {
 } from './adapters/tts/f5tts.js';
 export {
   DEFAULT_MIC_DEVICE,
+  DEFAULT_MIC_STALL_MS,
+  avfoundationAudioDevice,
   describeMicInput,
   ffmpegMic,
   listAvfoundationInputs,

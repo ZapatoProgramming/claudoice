@@ -1,7 +1,7 @@
 {
   "name": "claudoice-plugin-server",
   "private": true,
-  "version": "0.2.0",
+  "version": "0.3.0",
   "type": "module",
   "description": "Generado por scripts/bundle-plugin.mjs. No lo edites."
 }

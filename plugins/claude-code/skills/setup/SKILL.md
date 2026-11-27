@@ -107,5 +107,6 @@ Como mínimo, `CLAUDOICE_TTS` y lo que pida ese proveedor. Si el venv está en o
 2. La primera vez, macOS pide permiso de micrófono para la app de terminal (Terminal, iTerm, VS Code…): basta con aceptarlo. Si `listen` nunca oye nada: Ajustes del Sistema → Privacidad y seguridad → Micrófono.
 3. Para que no pida permiso en cada turno de la conversación, ofrece añadir a `permissions.allow` de `~/.claude/settings.json`, sin tocar lo que ya haya, y pidiendo permiso antes de editarlo:
    `mcp__plugin_claudoice_claudoice__start_voice`, `mcp__plugin_claudoice_claudoice__end_voice`,
-   `mcp__plugin_claudoice_claudoice__listen`, `mcp__plugin_claudoice_claudoice__speak`, `mcp__plugin_claudoice_claudoice__ask`.
+   `mcp__plugin_claudoice_claudoice__listen`, `mcp__plugin_claudoice_claudoice__speak`, `mcp__plugin_claudoice_claudoice__ask`,
+   `mcp__plugin_claudoice_claudoice__set_microphone`.
 4. Termina diciéndole que escriba `/claudoice:converse`. No lo lances tú.

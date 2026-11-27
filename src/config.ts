@@ -2,10 +2,10 @@ import { existsSync, readFileSync } from 'node:fs';
 import { parseEnv } from 'node:util';
 import { z } from 'zod';
 import { MACOS_TINK } from './adapters/audio/afplay-player.js';
-import { DEFAULT_MIC_DEVICE } from './adapters/audio/ffmpeg-mic.js';
 import { readEnv, type Env } from './adapters/registry.js';
 import { DATA_LAYOUT } from './adapters/shared/paths.js';
 import { VoiceError } from './core/errors.js';
+import { ASK_MIC_DEVICE } from './core/microphone.js';
 
 export interface DotEnv {
   /**
@@ -48,6 +48,7 @@ export interface AppConfig {
   readonly tts: string;
   readonly language: string;
   readonly silenceMs: number;
+  /** `ask` (por defecto): el usuario elige el micrófono al empezar. Si no, la entrada avfoundation fija. */
   readonly micDevice: string;
   /** `null` desactiva la señal sonora. */
   readonly cueSound: string | null;
@@ -65,7 +66,7 @@ const appConfigSchema = z.object({
     .min(300, 'CLAUDOICE_SILENCE_MS debe ser al menos 300')
     .max(10_000, 'CLAUDOICE_SILENCE_MS debe ser como mucho 10000')
     .default(2_000),
-  micDevice: z.string().default(DEFAULT_MIC_DEVICE),
+  micDevice: z.string().default(ASK_MIC_DEVICE),
   cueSound: z.string().default(MACOS_TINK),
   keepWarmMinutes: z.coerce
     .number()

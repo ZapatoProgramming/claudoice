@@ -8,14 +8,24 @@ import type { StartResult } from '../../core/voice-session.js';
 const owner = z.object({ label: z.string(), activeForMinutes: z.number() });
 const paused = z.object({ status: z.literal('paused'), by: owner.optional() });
 const spoken = z.union([z.object({ status: z.literal('ok') }), paused]);
+const microphoneChoice = z.object({
+  available: z.array(z.string()),
+  last: z.string().optional(),
+  lost: z.string().optional(),
+});
 const listenResult = z.union([
   z.object({ status: z.enum(['ok', 'exit']), text: z.string() }),
   z.object({ status: z.enum(['no_speech', 'input_paused']) }),
+  microphoneChoice.extend({ status: z.literal('choose_microphone') }),
   paused,
 ]);
 const startResult = z.union([
-  z.object({ status: z.literal('started'), tookOverFrom: owner.optional() }),
+  z.object({ status: z.literal('started'), tookOverFrom: owner.optional(), chooseMicrophone: microphoneChoice.optional() }),
   z.object({ status: z.literal('busy'), owner }),
+]);
+const selectMicrophoneResult = z.union([
+  z.object({ status: z.literal('ok'), microphone: z.string() }),
+  z.object({ status: z.literal('not_found'), available: z.array(z.string()) }),
 ]);
 
 export interface OpenCodeVoiceBridge extends NativeVoice {
@@ -64,6 +74,7 @@ export async function connectVoiceBridge(directory: string, nodeBinary = 'node',
     },
     listen: ({ signal, maxSeconds } = {}) => call('listen', maxSeconds ? { maxSeconds } : {}, listenResult, signal),
     speak: ({ text, listenAfter, signal }) => call('speak', { text, listenAfter }, spoken, signal),
+    selectMicrophone: (name) => call('set_microphone', { name }, selectMicrophoneResult),
     async end() { await call('end_voice', {}, z.object({ status: z.literal('ended') })); },
     close: () => client.close(),
   };

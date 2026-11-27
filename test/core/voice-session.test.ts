@@ -1,8 +1,9 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { Ask } from '../../src/core/ask.js';
 import { VoiceError } from '../../src/core/errors.js';
-import type { Listen } from '../../src/core/listen.js';
+import type { Listen, ListenResult } from '../../src/core/listen.js';
 import { createMemoryLockHub } from '../../src/core/memory-lock.js';
+import { createMicrophoneSelection } from '../../src/core/microphone.js';
 import type { SessionLock, TypedInput, VoiceResource } from '../../src/core/ports.js';
 import type { Speak } from '../../src/core/speak.js';
 import { createVoiceSession } from '../../src/core/voice-session.js';
@@ -712,6 +713,206 @@ describe('createVoiceSession', () => {
       await a.dispose();
 
       await expect(b.start()).resolves.toMatchObject({ status: 'busy' });
+    });
+  });
+
+  describe('elección del micrófono', () => {
+    /** Sesión con micrófonos que se conectan y desconectan; el log dice qué micrófono abre y escucha. */
+    function setupMicrophones(
+      initial: readonly string[],
+      behaviour: { listen?: () => Promise<ListenResult>; ask?: Ask } = {},
+    ) {
+      let connected = [...initial];
+      const microphone = createMicrophoneSelection({ list: async () => connected });
+      const log: string[] = [];
+      const listen: Listen = Object.assign(
+        async () => {
+          log.push(`listen ${microphone.chosen()}`);
+          return behaviour.listen ? behaviour.listen() : { status: 'ok' as const, text: 'hola' };
+        },
+        {
+          arm: () => {
+            log.push('arm');
+          },
+          disarm: () => {},
+          open: () => {
+            log.push(`open ${microphone.chosen()}`);
+          },
+          close: async () => {
+            log.push('close');
+          },
+        },
+      );
+      const session = createVoiceSession({
+        lock: createMemoryLockHub().lockFor('Proyecto A'),
+        checkIntervalMs: 5,
+        listen,
+        speak: async () => {
+          log.push('speak');
+        },
+        ask:
+          behaviour.ask ??
+          (async () => {
+            log.push('ask');
+            return { status: 'no_answer' };
+          }),
+        microphone,
+      });
+      return {
+        session,
+        log,
+        disconnect: (name: string) => {
+          connected = connected.filter((candidate) => candidate !== name);
+        },
+      };
+    }
+
+    const micGone = () => new VoiceError('MIC_UNAVAILABLE', 'ffmpeg dejó de capturar el micrófono ":AirPods" (código 251).');
+
+    it('start con varios micrófonos pide elegir uno y no abre ninguno', async () => {
+      const { session, log } = setupMicrophones(['MacBook Air', 'AirPods']);
+
+      await expect(session.start()).resolves.toEqual({
+        status: 'started',
+        chooseMicrophone: { available: ['MacBook Air', 'AirPods'] },
+      });
+      expect(log).toEqual([]);
+    });
+
+    it('start con un solo micrófono lo usa sin preguntar', async () => {
+      const { session, log } = setupMicrophones(['MacBook Air']);
+
+      await expect(session.start()).resolves.toEqual({ status: 'started' });
+      expect(log).toEqual(['close', 'open MacBook Air']);
+    });
+
+    it('mientras no se elija, listen y ask piden elegir sin escuchar ni hablar', async () => {
+      const { session, log } = setupMicrophones(['MacBook Air', 'AirPods']);
+      await session.start();
+
+      await expect(session.listen()).resolves.toEqual({
+        status: 'choose_microphone',
+        available: ['MacBook Air', 'AirPods'],
+      });
+      await expect(
+        session.ask({ question: '¿Seguimos?', options: [{ label: 'Sí' }, { label: 'No' }] }),
+      ).resolves.toMatchObject({ status: 'choose_microphone' });
+      expect(log).toEqual([]);
+    });
+
+    it('mientras no se elija, speak habla pero no abre ni arma el micrófono', async () => {
+      const { session, log } = setupMicrophones(['MacBook Air', 'AirPods']);
+      await session.start();
+
+      await expect(session.speak({ text: 'Se ha desconectado el micrófono.' })).resolves.toEqual({ status: 'ok' });
+      expect(log).toEqual(['speak']);
+    });
+
+    it('selectMicrophone cierra el micrófono abierto y abre el elegido', async () => {
+      const { session, log } = setupMicrophones(['MacBook Air', 'AirPods']);
+      await session.start();
+
+      await expect(session.selectMicrophone('AirPods')).resolves.toEqual({ status: 'ok', microphone: 'AirPods' });
+      await session.listen();
+
+      expect(log).toEqual(['close', 'open AirPods', 'listen AirPods']);
+    });
+
+    it('selectMicrophone con un nombre que no está no toca el micrófono', async () => {
+      const { session, log } = setupMicrophones(['MacBook Air', 'AirPods']);
+      await session.start();
+
+      await expect(session.selectMicrophone('iPhone')).resolves.toEqual({
+        status: 'not_found',
+        available: ['MacBook Air', 'AirPods'],
+      });
+      expect(log).toEqual([]);
+    });
+
+    it('si el elegido se desconecta, listen pide elegir otro en lugar de fallar', async () => {
+      let failing = false;
+      const { session, log, disconnect } = setupMicrophones(['MacBook Air', 'AirPods'], {
+        listen: async () => {
+          if (failing) throw micGone();
+          return { status: 'ok', text: 'hola' };
+        },
+      });
+      await session.start();
+      await session.selectMicrophone('AirPods');
+      failing = true;
+      disconnect('AirPods');
+      log.length = 0;
+
+      await expect(session.listen()).resolves.toEqual({
+        status: 'choose_microphone',
+        available: ['MacBook Air'],
+        lost: 'AirPods',
+      });
+      expect(log).toEqual(['listen AirPods', 'close']);
+
+      // El aviso de la desconexión suena, pero sin volver a abrir el micrófono hasta que se elija otro.
+      await session.speak({ text: 'Se ha desconectado AirPods.', listenAfter: false });
+      failing = false;
+      await session.selectMicrophone('MacBook Air');
+      await session.listen();
+      expect(log).toEqual(['listen AirPods', 'close', 'speak', 'close', 'open MacBook Air', 'listen MacBook Air']);
+    });
+
+    it('si el elegido se desconecta durante ask, también pide elegir otro', async () => {
+      const { session, disconnect } = setupMicrophones(['MacBook Air', 'AirPods'], {
+        ask: async () => {
+          throw micGone();
+        },
+      });
+      await session.start();
+      await session.selectMicrophone('AirPods');
+      disconnect('AirPods');
+
+      await expect(
+        session.ask({ question: '¿Seguimos?', options: [{ label: 'Sí' }, { label: 'No' }] }),
+      ).resolves.toEqual({ status: 'choose_microphone', available: ['MacBook Air'], lost: 'AirPods' });
+    });
+
+    it('si el micrófono falla pero sigue conectado, el error llega tal cual', async () => {
+      const { session } = setupMicrophones(['MacBook Air', 'AirPods'], {
+        listen: async () => {
+          throw micGone();
+        },
+      });
+      await session.start();
+      await session.selectMicrophone('AirPods');
+
+      await expect(session.listen()).rejects.toMatchObject({ code: 'MIC_UNAVAILABLE' });
+    });
+
+    it('otros errores no se confunden con una desconexión', async () => {
+      const { session, disconnect } = setupMicrophones(['MacBook Air', 'AirPods'], {
+        listen: async () => {
+          throw new VoiceError('PROVIDER_FAILED', 'whisper-cpp: se cerró');
+        },
+      });
+      await session.start();
+      await session.selectMicrophone('AirPods');
+      disconnect('AirPods');
+
+      await expect(session.listen()).rejects.toMatchObject({ code: 'PROVIDER_FAILED' });
+    });
+
+    it('cada conversación vuelve a preguntar y recomienda el micrófono de la anterior', async () => {
+      const { session } = setupMicrophones(['MacBook Air', 'AirPods']);
+      await session.start();
+      await session.selectMicrophone('AirPods');
+      await session.end();
+
+      await expect(session.start()).resolves.toEqual({
+        status: 'started',
+        chooseMicrophone: { available: ['MacBook Air', 'AirPods'], last: 'AirPods' },
+      });
+    });
+
+    it('sin selección de micrófono, selectMicrophone es un error de configuración', async () => {
+      const { a } = setup();
+      await expect(a.selectMicrophone('AirPods')).rejects.toMatchObject({ code: 'CONFIG_INVALID' });
     });
   });
 });

@@ -1,7 +1,13 @@
 #!/usr/bin/env node
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
 import { afplayCue, afplayPlayer } from './adapters/audio/afplay-player.js';
-import { describeMicInput, ffmpegMic } from './adapters/audio/ffmpeg-mic.js';
+import {
+  DEFAULT_MIC_DEVICE,
+  avfoundationAudioDevice,
+  describeMicInput,
+  ffmpegMic,
+  listAvfoundationInputs,
+} from './adapters/audio/ffmpeg-mic.js';
 import { builtinProviders } from './adapters/builtin.js';
 import { fileSessionLock } from './adapters/lock/file-lock.js';
 import { createRegistry, unavailablePort, type PortsByKind, type ProviderKind } from './adapters/registry.js';
@@ -13,6 +19,7 @@ import { createDotEnv, parseAppConfig } from './config.js';
 import { createAsk } from './core/ask.js';
 import { VoiceError, messageOf } from './core/errors.js';
 import { DEFAULT_IDLE_TIMEOUT_MS, createListen } from './core/listen.js';
+import { ASK_MIC_DEVICE, createMicrophoneSelection } from './core/microphone.js';
 import { createReloadableSession } from './core/reloadable-session.js';
 import { createSpeak } from './core/speak.js';
 import { createVoiceSession } from './core/voice-session.js';
@@ -50,20 +57,33 @@ async function main(): Promise<void> {
     })
     .catch(() => {});
 
+  // Vive fuera de la sesión: la elección sobrevive a que el .env cambie y la sesión se recomponga.
+  const microphone = createMicrophoneSelection({
+    list: async () => (await listAvfoundationInputs()).map((input) => input.name),
+  });
+
   /** Compone la voz con la configuración del momento: al arrancar y cada vez que cambia el .env. */
   const buildSession = () => {
     const config = withSetupHint(() => parseAppConfig(process.env));
     const stt = resolve('stt', config.stt);
     const tts = resolve('tts', config.tts);
+    const askForMic = config.micDevice === ASK_MIC_DEVICE;
+    microphone.configure({ ask: askForMic });
+    /** El elegido en esta conversación o, si no hay, el del .env (con `ask`, el del sistema hasta que se elija). */
+    const micDevice = () => {
+      const chosen = microphone.chosen();
+      if (chosen) return avfoundationAudioDevice(chosen);
+      return askForMic ? DEFAULT_MIC_DEVICE : config.micDevice;
+    };
 
     const listen = createListen({
-      source: ffmpegMic({ device: config.micDevice }),
+      source: ffmpegMic({ device: micDevice }),
       stt,
       cue: config.cueSound ? afplayCue(config.cueSound) : undefined,
       language: config.language,
       endpointer: { silenceMs: config.silenceMs },
       // Se consulta solo al fallar: listar dispositivos lanza otro ffmpeg.
-      describeInput: () => describeMicInput(config.micDevice),
+      describeInput: () => describeMicInput(micDevice()),
     });
     const speak = createSpeak({ tts, player: afplayPlayer() });
     log(`voz: STT ${config.stt}, TTS ${config.tts}`);
@@ -79,6 +99,7 @@ async function main(): Promise<void> {
       // Si la conversación se abandona sin end_voice (Esc), el modelo se descarga igualmente. Nunca antes de que caduque
       // el micrófono: con CLAUDOICE_KEEP_WARM_MINUTES=0 se recargaría entre una frase y la siguiente.
       idleReleaseMs: Math.max(config.keepWarmMs, DEFAULT_IDLE_TIMEOUT_MS),
+      microphone,
     });
   };
 

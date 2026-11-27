@@ -84,5 +84,7 @@ export function createReloadableSession(options: ReloadableSessionOptions): Voic
     listen: (request) => run((session) => session.listen(request)),
     speak: (request) => run((session) => session.speak(request)),
     ask: (request) => run((session) => session.ask(request)),
+    // La elección vive fuera de la sesión (la comparten la anterior y la que la sustituye), así que no se pierde al recomponer.
+    selectMicrophone: (name) => run((session) => session.selectMicrophone(name)),
   };
 }
