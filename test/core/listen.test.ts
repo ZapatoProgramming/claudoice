@@ -424,7 +424,36 @@ describe('createListen', () => {
 
   it('lanza MIC_UNAVAILABLE ante un micrófono muerto', async () => {
     const listen = createListen({ source: fakeSource(zeros(2_000)), stt: fakeStt() });
-    await expect(listen()).rejects.toMatchObject({ code: 'MIC_UNAVAILABLE' });
+    await expect(listen()).rejects.toMatchObject({
+      code: 'MIC_UNAVAILABLE',
+      message: expect.stringContaining('silencio absoluto'),
+    });
+  });
+
+  it('añade al micrófono muerto la descripción de la entrada, para no culpar solo al permiso', async () => {
+    const listen = createListen({
+      source: fakeSource(zeros(2_000)),
+      stt: fakeStt(),
+      describeInput: async () => 'Grabando de ":default". Entradas: [0] Teams, [1] MacBook Air.',
+    });
+    await expect(listen()).rejects.toMatchObject({
+      code: 'MIC_UNAVAILABLE',
+      message: expect.stringContaining('[1] MacBook Air'),
+    });
+  });
+
+  it('lanza el micrófono muerto igualmente si no se puede describir la entrada', async () => {
+    const listen = createListen({
+      source: fakeSource(zeros(2_000)),
+      stt: fakeStt(),
+      describeInput: async () => {
+        throw new Error('sin ffmpeg');
+      },
+    });
+    await expect(listen()).rejects.toMatchObject({
+      code: 'MIC_UNAVAILABLE',
+      message: expect.stringContaining('silencio absoluto'),
+    });
   });
 
   it('lanza MIC_UNAVAILABLE si la fuente termina antes de tiempo', async () => {

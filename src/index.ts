@@ -164,7 +164,14 @@ export {
   type F5ttsDeps,
   type LaunchF5ttsServer,
 } from './adapters/tts/f5tts.js';
-export { DEFAULT_MIC_DEVICE, ffmpegMic, type FfmpegMicConfig } from './adapters/audio/ffmpeg-mic.js';
+export {
+  DEFAULT_MIC_DEVICE,
+  describeMicInput,
+  ffmpegMic,
+  listAvfoundationInputs,
+  type AvfoundationInput,
+  type FfmpegMicConfig,
+} from './adapters/audio/ffmpeg-mic.js';
 export { MACOS_TINK, afplayCue, afplayPlayer, type AfplayConfig } from './adapters/audio/afplay-player.js';
 export {
   DEFAULT_LOCK_PATH,
@@ -208,7 +215,17 @@ export {
   type ServerRequest,
 } from './adapters/shared/resident-server.js';
 export { localServerTts, type LocalServerTtsOptions } from './adapters/shared/local-tts.js';
-export { PACKAGE_ROOT, PROJECT_PYTHON, fileExists, scriptPath } from './adapters/shared/paths.js';
+export {
+  DATA_LAYOUT,
+  PACKAGE_ROOT,
+  PROJECT_PYTHON,
+  fileExists,
+  findPackageRoot,
+  resolveDataLayout,
+  scriptPath,
+  venvInstallHint,
+  type DataLayout,
+} from './adapters/shared/paths.js';
 
 // Integraciones de agentes y flujo compartido
 export {

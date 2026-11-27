@@ -6,7 +6,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "node \"${CLAUDE_PLUGIN_ROOT}/dist/agents/claude-code/pre-tool-main.js\""
+            "command": "node \"${CLAUDE_PLUGIN_ROOT}/server/pre-tool.mjs\""
           }
         ]
       }
@@ -17,7 +17,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "node \"${CLAUDE_PLUGIN_ROOT}/dist/agents/claude-code/echo-main.js\""
+            "command": "node \"${CLAUDE_PLUGIN_ROOT}/server/echo.mjs\""
           }
         ]
       }

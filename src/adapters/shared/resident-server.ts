@@ -33,14 +33,24 @@ export interface ResidentServer {
   request(path: string, init?: ServerRequest): Promise<ServerReply>;
 }
 
+/** Tras perder la conexión, cuánto se espera a que el proceso confirme que murió. */
+const EXIT_GRACE_MS = 1_000;
+
 export function residentServer(options: ResidentServerOptions): ResidentServer {
   const doFetch = options.fetch ?? fetch;
   let server: Promise<LocalServer> | undefined;
+  // Parada en curso de un servidor descartado: el siguiente no arranca hasta que termine, para no tener dos modelos cargados.
+  let stopping: Promise<void> = Promise.resolve();
+
+  const discard = (running: LocalServer) => {
+    const stopped = running.stop().catch(() => {});
+    stopping = Promise.all([stopping, stopped]).then(() => {});
+  };
 
   const ensureServer = (): Promise<LocalServer> => {
     if (server) return server;
 
-    const starting = options.launch();
+    const starting = stopping.then(() => options.launch());
     server = starting;
 
     const forget = () => {
@@ -80,18 +90,42 @@ export function residentServer(options: ResidentServerOptions): ResidentServer {
         throwIfAborted(signal);
         return { ok: response.ok, status: response.status, data };
       } catch (error) {
-        if (!timeout.aborted || signal?.aborted) throw error;
-        // Se descarta para que la siguiente petición arranque uno nuevo en lugar de volver a esperar a este.
-        if (server === starting) server = undefined;
-        void running.stop().catch(() => {});
-        throw new VoiceError(
-          'PROVIDER_FAILED',
-          `${options.name} no respondió en ${Math.round(options.requestTimeoutMs / 1000)} s; se reiniciará en la siguiente frase.`,
-          { cause: error },
-        );
+        if (signal?.aborted) throw error;
+        if (timeout.aborted) {
+          // Se descarta para que la siguiente petición arranque uno nuevo en lugar de volver a esperar a este.
+          if (server === starting) server = undefined;
+          discard(running);
+          throw new VoiceError(
+            'PROVIDER_FAILED',
+            `${options.name} no respondió en ${Math.round(options.requestTimeoutMs / 1000)} s; se reiniciará en la siguiente frase.`,
+            { cause: error },
+          );
+        }
+        // Conexión cortada: si el proceso murió, se explica por qué. `ensureServer` ya lo olvidó y la siguiente lo relanza.
+        if (await exitsWithin(running, EXIT_GRACE_MS)) {
+          const detail = running.stderrTail?.().slice(-300);
+          throw new VoiceError(
+            'PROVIDER_FAILED',
+            `${options.name} se cerró mientras respondía; se reiniciará en la siguiente frase.${detail ? ` ${detail}` : ''}`,
+            { cause: error },
+          );
+        }
+        throw error;
       }
     },
   };
+}
+
+async function exitsWithin(running: LocalServer, ms: number): Promise<boolean> {
+  let timer: NodeJS.Timeout | undefined;
+  const timedOut = new Promise<false>((resolve) => {
+    timer = setTimeout(() => resolve(false), ms);
+  });
+  try {
+    return await Promise.race([running.exited.then(() => true), timedOut]);
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 /** El cuerpo JSON de la respuesta, o un objeto vacío si no lo es. */

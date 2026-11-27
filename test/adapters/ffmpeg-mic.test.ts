@@ -2,7 +2,12 @@ import type { spawn } from 'node:child_process';
 import { EventEmitter } from 'node:events';
 import { PassThrough } from 'node:stream';
 import { describe, expect, it, vi } from 'vitest';
-import { ffmpegMic } from '../../src/adapters/audio/ffmpeg-mic.js';
+import {
+  DEFAULT_MIC_DEVICE,
+  describeMicInput,
+  ffmpegMic,
+  listAvfoundationInputs,
+} from '../../src/adapters/audio/ffmpeg-mic.js';
 
 interface FakeChild extends EventEmitter {
   stdout: PassThrough;
@@ -28,6 +33,30 @@ function fakeFfmpeg() {
   return { child, spawn: spawnFake as unknown as typeof spawn, spawnFake };
 }
 
+const DEVICE_LISTING = [
+  '[AVFoundation indev @ 0x14f704080] AVFoundation video devices:',
+  '[AVFoundation indev @ 0x14f704080] [0] Cámara de la MacBook Air',
+  '[AVFoundation indev @ 0x14f704080] [1] Capture screen 0',
+  '[AVFoundation indev @ 0x14f704080] AVFoundation audio devices:',
+  '[AVFoundation indev @ 0x14f704080] [0] Microsoft Teams Audio',
+  '[AVFoundation indev @ 0x14f704080] [1] Micrófono de MacBook Air',
+  '[in#0 @ 0x14f704000] Error opening input: Input/output error',
+  '',
+].join('\n');
+
+/** La lista sale por stderr y ffmpeg termina con error: no hay entrada que abrir. */
+function listingRun(stderr = DEVICE_LISTING, code = 1) {
+  const { spawn, spawnFake, child } = fakeFfmpeg();
+  setImmediate(() => {
+    child.stderr.write(stderr);
+    child.stderr.end();
+    child.stdout.end();
+    child.exitCode = code;
+    child.emit('close', code);
+  });
+  return { spawn, spawnFake };
+}
+
 describe('ffmpegMic', () => {
   it('lanza ffmpeg con avfoundation, mono, 16 kHz y PCM por stdout sin heredar stdio', async () => {
     const { spawn, spawnFake, child } = fakeFfmpeg();
@@ -40,6 +69,23 @@ describe('ffmpegMic', () => {
     expect(spawnFake).toHaveBeenCalledWith(
       'ffmpeg',
       ['-hide_banner', '-loglevel', 'error', '-nostdin', '-f', 'avfoundation', '-i', ':1',
+        '-ac', '1', '-ar', '16000', '-f', 's16le', 'pipe:1'],
+      { stdio: ['ignore', 'pipe', 'pipe'] },
+    );
+  });
+
+  it('graba del dispositivo por defecto del sistema si no se configura otro', async () => {
+    const { spawn, spawnFake, child } = fakeFfmpeg();
+    const iterator = ffmpegMic({}, { spawn }).frames()[Symbol.asyncIterator]();
+    const next = iterator.next();
+    child.stdout.write(Buffer.from([0x01, 0x00]));
+    await next;
+    await iterator.return?.();
+
+    expect(DEFAULT_MIC_DEVICE).toBe(':default');
+    expect(spawnFake).toHaveBeenCalledWith(
+      'ffmpeg',
+      ['-hide_banner', '-loglevel', 'error', '-nostdin', '-f', 'avfoundation', '-i', ':default',
         '-ac', '1', '-ar', '16000', '-f', 's16le', 'pipe:1'],
       { stdio: ['ignore', 'pipe', 'pipe'] },
     );
@@ -108,5 +154,57 @@ describe('ffmpegMic', () => {
       ffmpegMic({}, { spawn }).frames({ signal: controller.signal })[Symbol.asyncIterator]().next(),
     ).rejects.toMatchObject({ code: 'ABORTED' });
     expect(spawnFake).not.toHaveBeenCalled();
+  });
+});
+
+describe('listAvfoundationInputs', () => {
+  it('devuelve solo los dispositivos de audio, con su índice y su nombre', async () => {
+    const { spawn, spawnFake } = listingRun();
+
+    await expect(listAvfoundationInputs({}, { spawn })).resolves.toEqual([
+      { index: 0, name: 'Microsoft Teams Audio' },
+      { index: 1, name: 'Micrófono de MacBook Air' },
+    ]);
+    expect(spawnFake).toHaveBeenCalledWith(
+      'ffmpeg',
+      ['-hide_banner', '-nostdin', '-f', 'avfoundation', '-list_devices', 'true', '-i', ''],
+      { stdio: ['ignore', 'ignore', 'pipe'] },
+    );
+  });
+
+  it('devuelve una lista vacía si ffmpeg no imprime la sección de audio', async () => {
+    const { spawn } = listingRun('[AVFoundation indev @ 0x1] AVFoundation video devices:\n');
+    await expect(listAvfoundationInputs({}, { spawn })).resolves.toEqual([]);
+  });
+
+  it('devuelve una lista vacía si ffmpeg no existe, en vez de fallar', async () => {
+    const child = new EventEmitter() as FakeChild;
+    child.stdout = new PassThrough();
+    child.stderr = new PassThrough();
+    child.exitCode = null;
+    child.signalCode = null;
+    child.kill = vi.fn();
+    const spawnEnoent = vi.fn(() => {
+      setImmediate(() => child.emit('error', Object.assign(new Error('ENOENT'), { code: 'ENOENT' })));
+      return child;
+    }) as unknown as typeof spawn;
+
+    await expect(listAvfoundationInputs({}, { spawn: spawnEnoent })).resolves.toEqual([]);
+  });
+});
+
+describe('describeMicInput', () => {
+  it('nombra el dispositivo configurado y lista las entradas detectadas', async () => {
+    const { spawn } = listingRun();
+    const detail = await describeMicInput(':default', {}, { spawn });
+
+    expect(detail).toContain(':default');
+    expect(detail).toContain('[0] Microsoft Teams Audio');
+    expect(detail).toContain('[1] Micrófono de MacBook Air');
+  });
+
+  it('describe el dispositivo aunque no pueda listar las entradas', async () => {
+    const { spawn } = listingRun('', 1);
+    await expect(describeMicInput(':1', {}, { spawn })).resolves.toContain(':1');
   });
 });

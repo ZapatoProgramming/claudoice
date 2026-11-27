@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
 import { afplayCue, afplayPlayer } from './adapters/audio/afplay-player.js';
-import { ffmpegMic } from './adapters/audio/ffmpeg-mic.js';
+import { describeMicInput, ffmpegMic } from './adapters/audio/ffmpeg-mic.js';
 import { builtinProviders } from './adapters/builtin.js';
 import { fileSessionLock } from './adapters/lock/file-lock.js';
 import { createRegistry, unavailablePort, type PortsByKind, type ProviderKind } from './adapters/registry.js';
@@ -58,6 +58,8 @@ async function main(): Promise<void> {
     cue: config.cueSound ? afplayCue(config.cueSound) : undefined,
     language: config.language,
     endpointer: { silenceMs: config.silenceMs },
+    // Se consulta solo al fallar: listar dispositivos lanza otro ffmpeg.
+    describeInput: () => describeMicInput(config.micDevice),
   });
   const speak = createSpeak({ tts, player: afplayPlayer() });
   const session = createVoiceSession({

@@ -1,16 +1,13 @@
 import { existsSync } from 'node:fs';
-import { join } from 'node:path';
-import { fileURLToPath } from 'node:url';
 import { z } from 'zod';
 import { MACOS_TINK } from './adapters/audio/afplay-player.js';
 import { DEFAULT_MIC_DEVICE } from './adapters/audio/ffmpeg-mic.js';
 import { readEnv, type Env } from './adapters/registry.js';
+import { DATA_LAYOUT } from './adapters/shared/paths.js';
 import { VoiceError } from './core/errors.js';
 
-/** Raíz del proyecto, resuelta desde este archivo: el proceso puede arrancar con cualquier cwd. */
-export const PROJECT_ROOT = fileURLToPath(new URL('..', import.meta.url));
-
-export function loadDotEnv(path: string = join(PROJECT_ROOT, '.env')): boolean {
+/** El .env de la raíz del repo o, en el plugin de Claude Code, el de su carpeta de datos. El proceso puede arrancar con cualquier cwd. */
+export function loadDotEnv(path: string = DATA_LAYOUT.envFile): boolean {
   if (!existsSync(path)) return false;
   process.loadEnvFile(path);
   return true;

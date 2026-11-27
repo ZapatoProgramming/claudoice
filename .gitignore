@@ -1,6 +1,18 @@
 node_modules/
 dist/
+coverage/
 .env
 *.log
 .DS_Store
 .venv/
+
+# Python
+__pycache__/
+*.pyc
+
+# Ajustes locales de Claude Code
+.claude/settings.local.json
+
+# Audios de referencia de F5-TTS: son voces de personas reales y no se publican.
+# Las transcripciones (.txt) sí. Un .wav que ya está en git sigue versionado: sácalo con git rm --cached.
+src/voices_references/*.wav

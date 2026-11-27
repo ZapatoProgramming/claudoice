@@ -4,9 +4,9 @@ import { defineProvider, readEnv } from '../registry.js';
 import { fileChildRegistry } from '../shared/child-registry.js';
 import { LOCAL_HOST, launchLocalServer, type LaunchLocalServerDeps, type LocalServer } from '../shared/local-server.js';
 import { localServerTts } from '../shared/local-tts.js';
-import { PROJECT_PYTHON, scriptPath } from '../shared/paths.js';
+import { PROJECT_PYTHON, scriptPath, venvInstallHint } from '../shared/paths.js';
 
-/** El .venv del proyecto, donde se instalan kokoro y soundfile. */
+/** El .venv de los datos del usuario, donde se instalan kokoro y soundfile. */
 export const DEFAULT_KOKORO_PYTHON = PROJECT_PYTHON;
 export const KOKORO_SERVER_SCRIPT = scriptPath('kokoro-server.py');
 
@@ -15,19 +15,24 @@ export const KOKORO_STARTUP_TIMEOUT_MS = 120_000;
 /** Una respuesta de 1–3 frases se genera en pocos segundos: pasado un minuto, el servidor está colgado. */
 export const KOKORO_SYNTHESIS_TIMEOUT_MS = 60_000;
 
-export const kokoroConfigSchema = z.object({
-  /** Intérprete de Python con kokoro y soundfile instalados. */
-  python: z.string().min(1).default(DEFAULT_KOKORO_PYTHON),
-  /** Idioma de Kokoro: 'e' español, 'a' inglés americano, 'b' inglés británico… */
-  langCode: z.string().min(1).default('e'),
-  /** Voces en español: ef_dora, em_alex, em_santa. */
-  voice: z.string().min(1).default('em_santa'),
-  speed: z.coerce
-    .number()
-    .positive('KOKORO_SPEED debe ser mayor que 0')
-    .max(4, 'KOKORO_SPEED debe ser como mucho 4')
-    .default(1),
-});
+export const kokoroConfigSchema = z
+  .object({
+    /** Intérprete de Python con kokoro y soundfile instalados. */
+    python: z.string().min(1).default(DEFAULT_KOKORO_PYTHON),
+    /**
+     * Idioma de Kokoro: 'e' español, 'a' inglés americano, 'b' inglés británico… Por defecto, la primera letra de la
+     * voz (em_santa → 'e', af_heart → 'a'): así cambiar de voz, incluso de idioma, es tocar solo KOKORO_VOICE.
+     */
+    langCode: z.string().min(1).optional(),
+    /** Voces en español: ef_dora, em_alex, em_santa. */
+    voice: z.string().min(1).default('em_santa'),
+    speed: z.coerce
+      .number()
+      .positive('KOKORO_SPEED debe ser mayor que 0')
+      .max(4, 'KOKORO_SPEED debe ser como mucho 4')
+      .default(1),
+  })
+  .transform(({ langCode, ...config }) => ({ ...config, langCode: langCode ?? config.voice.charAt(0) }));
 
 export type KokoroConfig = z.infer<typeof kokoroConfigSchema>;
 
@@ -61,8 +66,7 @@ export function launchKokoroServer(config: KokoroConfig, deps: LaunchLocalServer
     {
       name: 'kokoro-server',
       binary: config.python,
-      installHint:
-        'Crea el entorno con: python3 -m venv .venv && .venv/bin/pip install kokoro soundfile, o indica otro intérprete en KOKORO_PYTHON.',
+      installHint: `Crea el entorno con: ${venvInstallHint('kokoro soundfile')}, o indica otro intérprete en KOKORO_PYTHON.`,
       startupTimeoutMs: KOKORO_STARTUP_TIMEOUT_MS,
       args: (port) => [
         KOKORO_SERVER_SCRIPT,

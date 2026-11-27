@@ -9,7 +9,7 @@ describe('parseAppConfig', () => {
       tts: 'elevenlabs',
       language: 'es',
       silenceMs: 2_000,
-      micDevice: ':0',
+      micDevice: ':default',
       cueSound: MACOS_TINK,
       keepWarmMs: 5 * 60_000,
     });

@@ -6,17 +6,18 @@ import { defineProvider, readEnv } from '../registry.js';
 import { fileChildRegistry } from '../shared/child-registry.js';
 import { LOCAL_HOST, launchLocalServer, type LaunchLocalServerDeps, type LocalServer } from '../shared/local-server.js';
 import { localServerTts } from '../shared/local-tts.js';
-import { PACKAGE_ROOT, PROJECT_PYTHON, fileExists, scriptPath } from '../shared/paths.js';
+import { DATA_LAYOUT, PROJECT_PYTHON, fileExists, scriptPath, venvInstallHint } from '../shared/paths.js';
 
-/** El .venv del proyecto, donde se instala f5-tts. */
+/** El .venv de los datos del usuario, donde se instala f5-tts. */
 export const DEFAULT_F5TTS_PYTHON = PROJECT_PYTHON;
 export const F5TTS_SERVER_SCRIPT = scriptPath('f5tts-server.py');
 
-const VOICE_REFERENCES_DIR = join(PACKAGE_ROOT, 'src', 'voices_references');
+/** src/voices_references en el repo; voices/ en la carpeta de datos del plugin. */
+const VOICE_REFERENCES_DIR = DATA_LAYOUT.voicesDir;
 /** Audio de referencia de la voz que se clona (idealmente 5–12 s, una sola persona, sin música ni ruido). */
-export const DEFAULT_F5TTS_REF_AUDIO = join(VOICE_REFERENCES_DIR, 'ref_12s.wav');
+export const DEFAULT_F5TTS_REF_AUDIO = join(VOICE_REFERENCES_DIR, 'ref_5s.wav');
 /** Transcripción exacta de ese audio. */
-export const DEFAULT_F5TTS_REF_TEXT = join(VOICE_REFERENCES_DIR, 'ref_12s.txt');
+export const DEFAULT_F5TTS_REF_TEXT = join(VOICE_REFERENCES_DIR, 'ref_5s.txt');
 /** Checkpoint de F5-TTS afinado en español. */
 export const DEFAULT_F5TTS_CHECKPOINT = 'hf://jpgallegoar/F5-Spanish/model_1250000.safetensors';
 export const DEFAULT_F5TTS_VOCAB = 'hf://jpgallegoar/F5-Spanish/vocab.txt';
@@ -48,7 +49,7 @@ export const f5ttsConfigSchema = z.object({
     .int('F5TTS_NFE_STEP debe ser un entero')
     .min(4, 'F5TTS_NFE_STEP debe ser al menos 4')
     .max(64, 'F5TTS_NFE_STEP debe ser como mucho 64')
-    .default(32),
+    .default(16),
   /** Semilla fija: el timbre no cambia de una frase a otra. */
   seed: z.coerce.number().int('F5TTS_SEED debe ser un entero').min(0, 'F5TTS_SEED debe ser 0 o más').default(1234),
 });
@@ -102,8 +103,7 @@ export function launchF5ttsServer(config: F5ttsConfig, deps: LaunchLocalServerDe
     {
       name: 'f5tts-server',
       binary: config.python,
-      installHint:
-        'Crea el entorno con: python3 -m venv .venv && .venv/bin/pip install f5-tts soundfile, o indica otro intérprete en F5TTS_PYTHON.',
+      installHint: `Crea el entorno con: ${venvInstallHint('f5-tts soundfile')}, o indica otro intérprete en F5TTS_PYTHON.`,
       startupTimeoutMs: F5TTS_STARTUP_TIMEOUT_MS,
       args: (port) => [
         F5TTS_SERVER_SCRIPT,

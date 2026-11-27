@@ -153,6 +153,62 @@ describe('residentServer', () => {
     expect(launch).toHaveBeenCalledTimes(2);
   });
 
+  it('si el proceso muere en mitad de la petición, lo explica con su stderr y la siguiente lo relanza', async () => {
+    const { launch, servers } = fakeLaunch();
+    let calls = 0;
+    const doFetch = (async () => {
+      if (++calls > 1) return new Response('ok');
+      servers[0]!.crash();
+      throw new TypeError('fetch failed');
+    }) as unknown as typeof fetch;
+    const crashing = vi.fn(async () => ({ ...(await launch()), stderrTail: () => 'failed assertion in Metal' }));
+    const server = residentServer({ name: 'test-server', launch: crashing, requestTimeoutMs: 60_000, fetch: doFetch });
+
+    await expect(server.request('/a')).rejects.toMatchObject({
+      code: 'PROVIDER_FAILED',
+      message: expect.stringMatching(/^test-server se cerró mientras respondía.*failed assertion in Metal$/),
+    });
+
+    await expect(server.request('/a')).resolves.toMatchObject({ ok: true });
+    expect(crashing).toHaveBeenCalledTimes(2);
+  });
+
+  it('si la conexión falla pero el proceso sigue vivo, propaga el error original', async () => {
+    const { launch } = fakeLaunch();
+    const doFetch = (async () => {
+      throw new TypeError('fetch failed');
+    }) as unknown as typeof fetch;
+    const server = residentServer({ name: 'test-server', launch, requestTimeoutMs: 60_000, fetch: doFetch });
+
+    await expect(server.request('/a')).rejects.toThrow('fetch failed');
+  }, 5_000);
+
+  it('tras un cuelgue no arranca otro servidor hasta que el anterior se detuvo', async () => {
+    const { launch, servers } = fakeLaunch();
+    let calls = 0;
+    const doFetch = (async (input: string | URL | Request, init?: RequestInit) =>
+      ++calls > 1 ? new Response('ok') : hangingFetch(input, init)) as typeof fetch;
+    const server = residentServer({ name: 'test-server', launch, requestTimeoutMs: 20, fetch: doFetch });
+
+    await server.warmUp();
+    let finishStopping!: () => void;
+    servers[0]!.stop.mockImplementationOnce(
+      () =>
+        new Promise<void>((resolve) => {
+          finishStopping = resolve;
+        }),
+    );
+
+    await expect(server.request('/a')).rejects.toMatchObject({ code: 'PROVIDER_FAILED' });
+    const next = server.request('/a');
+    await nextTick();
+    expect(launch).toHaveBeenCalledTimes(1);
+
+    finishStopping();
+    await expect(next).resolves.toMatchObject({ ok: true });
+    expect(launch).toHaveBeenCalledTimes(2);
+  });
+
   it('cancelar durante la petición no reinicia el servidor', async () => {
     const { launch, servers } = fakeLaunch();
     const server = residentServer({ name: 'test-server', launch, requestTimeoutMs: 60_000, fetch: hangingFetch });

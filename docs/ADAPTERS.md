@@ -166,7 +166,7 @@ const server = createVoiceServer({
 await server.connect(new StdioServerTransport());
 ```
 
-Apunta el `.mcp.json` de tu plugin a ese archivo y reutiliza `commands/converse.md`.
+Apunta el `.mcp.json` de tu plugin a ese archivo y reutiliza `plugins/claude-code/commands/converse.md`.
 
 Las suites de contrato están en `claudoice/testing`:
 

@@ -1,14 +1,16 @@
 {
-  "name": "claudoice-local",
-  "description": "Marketplace local para instalar Claudoice desde este repositorio.",
+  "name": "claudoice",
   "owner": {
-    "name": "Claudoice"
+    "name": "ZapatoProgramming"
+  },
+  "metadata": {
+    "description": "Voz para agentes de programación: Whisper local y proveedores de voz intercambiables."
   },
   "plugins": [
     {
       "name": "claudoice",
-      "source": "./",
-      "description": "Conversa por voz con Claude Code: Whisper local + ElevenLabs, proveedores intercambiables."
+      "source": "./plugins/claude-code",
+      "description": "Conversa por voz con Claude Code: Whisper local + ElevenLabs, Kokoro, F5-TTS o la voz de macOS."
     }
   ]
 }

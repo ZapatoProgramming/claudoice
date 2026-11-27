@@ -23,6 +23,11 @@ export interface ListenOptions {
   readonly endpointer?: Partial<EndpointerOptions>;
   readonly policy?: TranscriptPolicy;
   readonly idleTimeoutMs?: number;
+  /**
+   * Descripción de la entrada de audio para el error de micrófono mudo: qué se está grabando y qué más hay.
+   * El núcleo no sabe de dispositivos; la aporta quien lo compone. Si falla, el error sale sin ella.
+   */
+  readonly describeInput?: () => Promise<string>;
 }
 
 export interface ListenRequest extends CallOptions {
@@ -47,6 +52,24 @@ export interface Listen {
   disarm?(): void;
   /** Cierra el micrófono y descarta lo grabado; resuelve cuando la fuente ya está cerrada. */
   close?(): Promise<void>;
+}
+
+/**
+ * Silencio absoluto no siempre es falta de permiso: también lo entrega un dispositivo equivocado
+ * (uno virtual que se coloca el primero), así que el error nombra la entrada antes de mandar a los Ajustes.
+ */
+async function deadInputError(describeInput?: () => Promise<string>): Promise<VoiceError> {
+  const detail = describeInput ? await describeInput().catch(() => undefined) : undefined;
+  return new VoiceError(
+    'MIC_UNAVAILABLE',
+    [
+      'El micrófono solo entrega silencio absoluto.',
+      detail,
+      'Si la entrada es la correcta, revisa el permiso de micrófono de tu terminal en Ajustes del Sistema → Privacidad y seguridad → Micrófono.',
+    ]
+      .filter(Boolean)
+      .join(' '),
+  );
 }
 
 /** Caso de uso: abrir el micrófono, esperar a que el usuario termine su frase y transcribirla. */
@@ -109,12 +132,7 @@ export function createListen(options: ListenOptions): Listen {
         signal,
       });
       if (outcome.kind === 'no_speech') return { status: 'no_speech' };
-      if (outcome.kind === 'dead_input') {
-        throw new VoiceError(
-          'MIC_UNAVAILABLE',
-          'El micrófono solo entrega silencio absoluto. Revisa el permiso de micrófono de tu terminal en Ajustes del Sistema → Privacidad y seguridad → Micrófono.',
-        );
-      }
+      if (outcome.kind === 'dead_input') throw await deadInputError(options.describeInput);
 
       const clip = encodeWav(outcome.pcm, sampleRate);
       const text = await asVoiceError(

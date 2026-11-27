@@ -17,6 +17,8 @@ export interface LocalServer {
   readonly exited: Promise<void>;
   /** Detiene el proceso y espera a que termine. */
   stop(): Promise<void>;
+  /** Últimas líneas de su stderr: explican por qué murió si se cae en mitad de una petición. */
+  readonly stderrTail?: () => string;
 }
 
 export interface LocalServerSpec {
@@ -114,7 +116,7 @@ export async function launchLocalServer(spec: LocalServerSpec, deps: LaunchLocal
         { cause: spawnError },
       );
     }
-    if (await isHealthy(doFetch, url)) return { url, exited, stop };
+    if (await isHealthy(doFetch, url)) return { url, exited, stop, stderrTail: () => stderrTail.trim() };
     if (Date.now() >= deadline) {
       await stop();
       throw new VoiceError(

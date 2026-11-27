@@ -191,11 +191,11 @@ describe('f5ttsConfigSchema', () => {
       checkpoint: DEFAULT_F5TTS_CHECKPOINT,
       vocab: DEFAULT_F5TTS_VOCAB,
       speed: 1,
-      nfeStep: 32,
+      nfeStep: 16,
       seed: 1234,
     });
-    expect(DEFAULT_F5TTS_REF_AUDIO).toMatch(/src\/voices_references\/ref_12s\.wav$/);
-    expect(DEFAULT_F5TTS_REF_TEXT).toMatch(/src\/voices_references\/ref_12s\.txt$/);
+    expect(DEFAULT_F5TTS_REF_AUDIO).toMatch(/src\/voices_references\/ref_5s\.wav$/);
+    expect(DEFAULT_F5TTS_REF_TEXT).toMatch(/src\/voices_references\/ref_5s\.txt$/);
   });
 
   it('convierte los números desde texto y rechaza valores inválidos', () => {

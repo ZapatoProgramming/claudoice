@@ -299,6 +299,12 @@ describe('kokoroConfigSchema', () => {
     });
   });
 
+  it('deduce el idioma de la voz salvo que se indique', () => {
+    expect(kokoroConfigSchema.parse({ voice: 'af_heart' }).langCode).toBe('a');
+    expect(kokoroConfigSchema.parse({ voice: 'bf_emma' }).langCode).toBe('b');
+    expect(kokoroConfigSchema.parse({ voice: 'af_heart', langCode: 'e' }).langCode).toBe('e');
+  });
+
   it('convierte la velocidad desde texto y rechaza valores inválidos', () => {
     expect(kokoroConfigSchema.parse({ speed: '0.8' }).speed).toBe(0.8);
     expect(kokoroConfigSchema.safeParse({ speed: 'rápido' }).success).toBe(false);

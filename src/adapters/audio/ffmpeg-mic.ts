@@ -3,11 +3,16 @@ import { PCM_SAMPLE_RATE } from '../../core/audio.js';
 import { VoiceError, throwIfAborted } from '../../core/errors.js';
 import type { AudioSource } from '../../core/ports.js';
 
-export const DEFAULT_MIC_DEVICE = ':0';
+/**
+ * ":default" delega la elección en macOS: el micrófono que el usuario tiene puesto en Ajustes del Sistema.
+ * Un índice es posicional, y un dispositivo virtual nuevo (Teams, OBS...) se coloca en :0 y desplaza al resto:
+ * la captura sigue funcionando pero entrega silencio absoluto.
+ */
+export const DEFAULT_MIC_DEVICE = ':default';
 
 export interface FfmpegMicConfig {
   readonly binary?: string;
-  /** Entrada avfoundation: ":0" es el primer micrófono. Lista: ffmpeg -f avfoundation -list_devices true -i "" */
+  /** Entrada avfoundation: ":default" es el micrófono del sistema. Lista: ffmpeg -f avfoundation -list_devices true -i "" */
   readonly device?: string;
   readonly sampleRate?: number;
 }
@@ -83,4 +88,71 @@ export function ffmpegMic(config: FfmpegMicConfig = {}, deps: FfmpegMicDeps = {}
       }
     },
   };
+}
+
+export interface AvfoundationInput {
+  readonly index: number;
+  readonly name: string;
+}
+
+/** `[AVFoundation indev @ 0x…] [1] Micrófono de MacBook Air` */
+const DEVICE_LINE = /^\[AVFoundation indev @ [^\]]+\]\s+\[(\d+)\]\s+(.+?)\s*$/;
+const AUDIO_HEADER = /AVFoundation audio devices:/;
+const VIDEO_HEADER = /AVFoundation video devices:/;
+
+/**
+ * Entradas de audio que ve avfoundation. Diagnóstico, no captura: nunca hace fallar la escucha,
+ * así que un ffmpeg ausente o un formato de lista distinto devuelven una lista vacía.
+ */
+export async function listAvfoundationInputs(
+  config: Pick<FfmpegMicConfig, 'binary'> = {},
+  deps: FfmpegMicDeps = {},
+): Promise<AvfoundationInput[]> {
+  const spawnProcess = deps.spawn ?? spawn;
+  // ffmpeg imprime la lista por stderr y termina con error: no hay entrada que abrir.
+  const stderr = await new Promise<string>((resolve) => {
+    let text = '';
+    try {
+      const child = spawnProcess(
+        config.binary ?? 'ffmpeg',
+        ['-hide_banner', '-nostdin', '-f', 'avfoundation', '-list_devices', 'true', '-i', ''],
+        { stdio: ['ignore', 'ignore', 'pipe'] },
+      );
+      child.on('error', () => resolve(''));
+      child.stderr?.on('data', (chunk: Buffer) => {
+        text += chunk.toString('utf8');
+      });
+      child.on('close', () => resolve(text));
+    } catch {
+      resolve('');
+    }
+  });
+
+  const inputs: AvfoundationInput[] = [];
+  let inAudio = false;
+  for (const line of stderr.split('\n')) {
+    if (AUDIO_HEADER.test(line)) {
+      inAudio = true;
+      continue;
+    }
+    if (VIDEO_HEADER.test(line)) {
+      inAudio = false;
+      continue;
+    }
+    const match = inAudio ? DEVICE_LINE.exec(line) : null;
+    if (match) inputs.push({ index: Number(match[1]), name: match[2]! });
+  }
+  return inputs;
+}
+
+/** Qué está grabando Claudoice y qué más hay disponible: el texto que acompaña a un micrófono mudo. */
+export async function describeMicInput(
+  device: string,
+  config: Pick<FfmpegMicConfig, 'binary'> = {},
+  deps: FfmpegMicDeps = {},
+): Promise<string> {
+  const inputs = await listAvfoundationInputs(config, deps);
+  const listed = inputs.map(({ index, name }) => `[${index}] ${name}`).join(', ');
+  const detected = listed ? `Entradas detectadas: ${listed}.` : 'No he podido listar las entradas de audio.';
+  return `Claudoice graba de "${device}". ${detected}`;
 }

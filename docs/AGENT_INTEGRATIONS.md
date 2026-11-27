@@ -39,7 +39,7 @@ El plugin TUI nativo usa `VoiceSession` a través de un proceso MCP privado por 
 - presentación de transcripciones por hook o por el asistente;
 - variable propia del host para localizar el proyecto, si existe.
 
-`CLAUDOICE_AGENT` selecciona `generic`, `claude-code` u `opencode`. El plugin de Claude Code fija su perfil en `.mcp.json`; arrancar `dist/main.js` directamente usa `generic` por defecto. El perfil de OpenCode presupone que la entrada MCP se llama `claudoice`, de donde sale el prefijo `claudoice_`.
+`CLAUDOICE_AGENT` selecciona `generic`, `claude-code` u `opencode`. El plugin de Claude Code fija su perfil en `plugins/claude-code/.mcp.json`, junto con `CLAUDOICE_DATA_DIR` (su carpeta de datos persistente, de donde lee `.env`, `.venv` y `voices/`); arrancar `dist/main.js` directamente usa `generic` por defecto. El perfil de OpenCode presupone que la entrada MCP se llama `claudoice`, de donde sale el prefijo `claudoice_`.
 
 La API acepta también un `AgentProfile` propio, sin modificar el núcleo. Para seleccionarlo desde la CLI hay que registrarlo en `builtinAgents`.
 
@@ -49,7 +49,7 @@ La API acepta también un `AgentProfile` propio, sin modificar el núcleo. Para 
 
 `src/conversation/prompt.ts` contiene la personalidad, saludo, bucle, preguntas, avisos de trabajo, salida y pausa. Los perfiles cambian únicamente su presentación.
 
-- **Claude Code:** `npm run build` genera `commands/converse.md` mediante `src/agents/claude-code/command.ts`, con frontmatter y permisos propios del plugin. Hay que editar la fuente compartida, no el archivo generado.
+- **Claude Code:** `npm run build` genera `plugins/claude-code/commands/converse.md` mediante `src/agents/claude-code/command.ts`, con frontmatter y permisos propios del plugin. Hay que editar la fuente compartida, no el archivo generado.
 - **MCP:** el servidor publica el prompt `converse`, con el argumento opcional `instructions`. Con el SDK actual se solicita como `getPrompt({ name: 'converse', arguments: {} })` si no hay instrucciones adicionales. Obtenerlo no reserva voz ni abre el micrófono. El cliente decide cómo ofrecerlo como comando o acción al usuario.
 - **Otros transportes:** pueden llamar a `createConversationPrompt(profile, instructions)`.
 

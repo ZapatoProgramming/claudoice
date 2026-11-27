@@ -48,7 +48,7 @@ Consecuencia: el núcleo se prueba con fakes en memoria y cualquier proveedor nu
 
 - `AgentProfile` describe nombres de herramientas, etiqueta del asistente, comando de entrada y quién muestra las transcripciones. Los perfiles incluidos son `generic`, `claude-code` y `opencode`.
 - `resolveAgentContext` lee `CLAUDOICE_AGENT` y `CLAUDOICE_PROJECT_DIR`. Las variables de un host solo se consultan desde su perfil; un proceso de OpenCode no hereda accidentalmente `CLAUDE_PROJECT_DIR`.
-- `createConversationPrompt` es la fuente única del bucle, personalidad, avisos de trabajo y reglas de salida. MCP lo publica como prompt `converse`; el build genera `commands/converse.md` con el frontmatter de Claude Code.
+- `createConversationPrompt` es la fuente única del bucle, personalidad, avisos de trabajo y reglas de salida. MCP lo publica como prompt `converse`; el build genera `plugins/claude-code/commands/converse.md` con el frontmatter de Claude Code.
 - El hook `PostToolUse` y su `systemMessage` viven en `agents/claude-code/`. Los clientes sin ese hook reciben instrucciones para que el asistente escriba las transcripciones.
 - `createVoiceMcpServer(session, options)` recibe una `VoiceSession` ya compuesta y solo adapta el protocolo. `createVoiceServer(options)` conserva el atajo anterior para consumidores que quieren componer todo en una llamada.
 
@@ -221,7 +221,7 @@ release ───► SIGTERM (SIGKILL a los 3 s)
 
 ### F5-TTS residente (`adapters/tts/f5tts.ts`)
 
-Clona la voz de un audio de referencia (por defecto `src/voices_references/ref_12s.wav` con su transcripción en `ref_12s.txt`) usando el checkpoint en español `jpgallegoar/F5-Spanish`. Mismo ciclo de vida y protocolo que Kokoro:
+Clona la voz de un audio de referencia (por defecto `src/voices_references/ref_5s.wav` con su transcripción en `ref_5s.txt`) usando el checkpoint en español `jpgallegoar/F5-Spanish`. Mismo ciclo de vida y protocolo que Kokoro:
 
 ```
 warmUp / primera frase ─► ¿existen el audio y la transcripción de referencia? (CONFIG_INVALID si no)
