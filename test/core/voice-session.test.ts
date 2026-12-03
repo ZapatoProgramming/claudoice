@@ -1406,7 +1406,7 @@ describe('createVoiceSession', () => {
       const a = sessionFor('Proyecto A');
       const b = sessionFor('Proyecto B');
       await a.start();
-      await a.speak({ text: 'Primera frase larga. Segunda frase larga.', listenAfter: false });
+      await a.speak({ text: 'Primera frase larga.\nSegunda frase larga.', listenAfter: false });
       await flush();
       expect(signals).toHaveLength(1);
 

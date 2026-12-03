@@ -104,7 +104,7 @@ async function main(): Promise<void> {
       listen,
       speak,
       ask: createAsk({ listen, speak }),
-      // `speak` encola y devuelve al momento: la respuesta suena frase a frase mientras Claude sigue trabajando.
+      // `speak` encola y devuelve al momento: la respuesta suena idea a idea mientras Claude sigue trabajando.
       speechQueue: (hooks) => createSpeechQueue({ tts, player, ...hooks }),
       // Lo costoso de los proveedores (el modelo de Whisper) vive mientras este chat tiene la voz
       // y un margen después por si se retoma; otro chat que tome la voz lo libera al momento.

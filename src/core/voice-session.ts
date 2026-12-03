@@ -3,7 +3,7 @@ import { VoiceError, throwIfAborted } from './errors.js';
 import type { Listen, ListenRequest, ListenResult } from './listen.js';
 import type { MicrophoneChoice, MicrophoneSelector, SelectMicrophoneResult } from './microphone.js';
 import type { LockOwner, SessionLock, TypedInput, VoiceResource } from './ports.js';
-import { splitSentences } from './sentences.js';
+import { splitIdeas } from './ideas.js';
 import type { Speak, SpeakRequest } from './speak.js';
 import type { SpeechQueue, SpeechQueueHooks } from './speech-queue.js';
 
@@ -523,7 +523,7 @@ export function createVoiceSession(options: VoiceSessionOptions): DisposableVoic
       options.listen.disarm?.();
       if (queue) {
         throwQueueError();
-        if (splitSentences(request.text).length === 0) throw new VoiceError('INVALID_INPUT', 'No hay texto que decir.');
+        if (splitIdeas(request.text).length === 0) throw new VoiceError('INVALID_INPUT', 'No hay texto que decir.');
         const queued = await exclusive(request.signal, async (): Promise<Spoken> => {
           if (micReady()) options.listen.open?.();
           listenAfterIdle = listenAfter;

@@ -1,7 +1,7 @@
 import type { AudioClip } from './audio.js';
 import { VoiceError, abortedError, asVoiceError } from './errors.js';
 import type { AudioPlayer, TextToSpeech } from './ports.js';
-import { splitSentences } from './sentences.js';
+import { splitIdeas } from './ideas.js';
 import { DEFAULT_SETTLE_MS } from './speak.js';
 
 /** Un paso que lleva más que esto esperando ya no cuenta lo que Claude está haciendo. */
@@ -30,7 +30,7 @@ export interface SpeechQueueOptions extends SpeechQueueHooks {
 }
 
 export interface SpeechQueue {
-  /** Respuesta: se parte en frases y nunca se descarta, salvo con `interrupt` o `stop`. */
+  /** Respuesta: se parte en ideas (una por línea) y nunca se descarta, salvo con `interrupt` o `stop`. */
   say(text: string): void;
   /** Paso de progreso: solo suena si es lo último de la cola y tiene menos de `stepMaxAgeMs`. */
   step(text: string): void;
@@ -55,8 +55,8 @@ interface Item {
 }
 
 /**
- * Caso de uso: Claude habla sin esperar a que termine de sonar. Las respuestas se parten en frases; mientras suena
- * una, se genera la siguiente, así la primera palabra llega en cuanto está lista la primera frase. Los pasos (lo que
+ * Caso de uso: Claude habla sin esperar a que termine de sonar. Las respuestas se parten en ideas, una por línea;
+ * mientras suena una, se genera la siguiente, así la primera palabra llega en cuanto está lista la primera. Los pasos (lo que
  * Claude está haciendo) se descartan en cuanto llega algo más nuevo: nunca cuentan algo que ya pasó.
  */
 export function createSpeechQueue(options: SpeechQueueOptions): SpeechQueue {
@@ -191,7 +191,7 @@ export function createSpeechQueue(options: SpeechQueueOptions): SpeechQueue {
 
   return {
     say(text) {
-      for (const sentence of splitSentences(text)) enqueue('reply', sentence);
+      for (const idea of splitIdeas(text)) enqueue('reply', idea);
     },
 
     step(text) {

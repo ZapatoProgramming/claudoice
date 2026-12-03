@@ -146,7 +146,7 @@ listen ─► ¿la voz sigue siendo de este chat? no → close
 
 `speak` encola y devuelve al momento: Claude sigue trabajando mientras suena (`core/speech-queue.ts`).
 
-- **Frase a frase**: `splitSentences` parte la respuesta; mientras suena una frase se genera la siguiente, y nunca más de una por delante. La primera palabra llega en cuanto está la primera frase.
+- **Idea a idea**: `splitIdeas` parte la respuesta en sus líneas; las frases de una misma línea se generan juntas, así suenan seguidas y con su entonación. Mientras suena una línea se genera la siguiente, y nunca más de una por delante. Claude separa con un salto de línea solo las ideas independientes.
 - **Respuestas y pasos**: las respuestas nunca se descartan. Un paso (lo que Claude está haciendo) solo suena si es lo último de la cola y tiene menos de 8 s; si llega otro paso o una respuesta, se descarta.
 - **Reserva**: cada frase suena bajo la reserva de la voz, como cualquier operación. Si otro chat la toma, la cola se corta y lo pendiente se descarta.
 - **Silencio antes de escuchar**: `listen` y `ask` esperan a que la cola se vacíe; tras la última frase hay una pausa de 100 ms para que la calibración del micrófono no capte la cola de la voz de Claude. Mientras el micrófono graba, los pasos no suenan.

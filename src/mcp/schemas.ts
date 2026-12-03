@@ -31,7 +31,10 @@ export const speakInputShape = {
     .string()
     .min(1)
     .max(MAX_SPEAK_CHARS)
-    .describe('Texto plano y breve (1–3 frases) para decir en voz alta. Sin markdown, código, rutas ni URLs.'),
+    .describe(
+      'Texto plano y breve (1–3 frases) para decir en voz alta. Sin markdown, código, rutas ni URLs. ' +
+        'Lo que va en una línea suena seguido; separa con un salto de línea solo ideas que no tengan relación.',
+    ),
   listenAfter: z
     .boolean()
     .optional()

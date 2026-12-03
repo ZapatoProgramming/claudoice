@@ -1,6 +1,6 @@
 {
   "name": "claudoice",
-  "version": "0.8.0",
+  "version": "0.8.1",
   "description": "Conversa por voz con Claude Code: escucha con Whisper local y responde con ElevenLabs, Kokoro, F5-TTS o la voz de macOS. Tras instalarlo, escribe /claudoice:setup: instala y configura lo que falta.",
   "author": {
     "name": "ZapatoProgramming"

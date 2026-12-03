@@ -94,19 +94,26 @@ function setup(
 
 describe('createSpeechQueue', () => {
   describe('respuestas', () => {
-    it('devuelve antes de sonar y reproduce las frases en orden', async () => {
+    it('devuelve antes de sonar y reproduce las líneas en orden', async () => {
       const { queue, played, finish } = setup();
-      queue.say('Sí. En local está Parakeet.');
+      queue.say('Sí, en local.\nEn local está Parakeet.');
       expect(played).toEqual([]);
       await flush();
-      expect(played).toEqual(['Sí.']);
+      expect(played).toEqual(['Sí, en local.']);
       await finish();
-      expect(played).toEqual(['Sí.', 'En local está Parakeet.']);
+      expect(played).toEqual(['Sí, en local.', 'En local está Parakeet.']);
     });
 
-    it('genera solo una frase por delante de la que suena', async () => {
+    it('dice de una vez las frases de una misma línea', async () => {
+      const { queue, played } = setup();
+      queue.say('Así es. Antes esperaba a que sonara todo. Ahora no.');
+      await flush();
+      expect(played).toEqual(['Así es. Antes esperaba a que sonara todo. Ahora no.']);
+    });
+
+    it('genera solo una línea por delante de la que suena', async () => {
       const { queue, synthesized, played } = setup();
-      queue.say('Primera frase larga. Segunda frase larga. Tercera frase larga.');
+      queue.say('Primera frase larga.\nSegunda frase larga.\nTercera frase larga.');
       await flush();
       expect(played).toEqual(['Primera frase larga.']);
       expect(synthesized).toEqual(['Primera frase larga.', 'Segunda frase larga.']);
@@ -186,7 +193,7 @@ describe('createSpeechQueue', () => {
   describe('interrupt y stop', () => {
     it('interrupt deja terminar la frase que suena y descarta el resto', async () => {
       const { queue, played, signals, finishAll } = setup();
-      queue.say('Primera frase larga. Segunda frase larga. Tercera frase larga.');
+      queue.say('Primera frase larga.\nSegunda frase larga.\nTercera frase larga.');
       await flush();
       queue.interrupt();
       expect(signals[0]?.aborted).toBe(false);
@@ -204,7 +211,7 @@ describe('createSpeechQueue', () => {
 
     it('stop corta la frase que suena y no reproduce nada más', async () => {
       const { queue, played, signals, finishAll } = setup();
-      queue.say('Primera frase larga. Segunda frase larga.');
+      queue.say('Primera frase larga.\nSegunda frase larga.');
       await flush();
       queue.stop();
       expect(signals[0]?.aborted).toBe(true);
@@ -248,7 +255,7 @@ describe('createSpeechQueue', () => {
     it('si otro chat toma la voz, descarta lo pendiente y avisa con paused', async () => {
       const guard: PlaybackGuard = async () => 'paused';
       const { queue, played, onIdle } = setup({ guard });
-      queue.say('Primera frase larga. Segunda frase larga.');
+      queue.say('Primera frase larga.\nSegunda frase larga.');
       await flush();
       await flush();
       expect(played).toEqual([]);
@@ -271,7 +278,7 @@ describe('createSpeechQueue', () => {
 
     it('avisa una sola vez con ok al vaciarse', async () => {
       const { queue, onIdle, finishAll } = setup();
-      queue.say('Primera frase larga. Segunda frase larga.');
+      queue.say('Primera frase larga.\nSegunda frase larga.');
       await flush();
       await finishAll();
       expect(onIdle).toHaveBeenCalledExactlyOnceWith('ok');
@@ -281,7 +288,7 @@ describe('createSpeechQueue', () => {
   describe('errores', () => {
     it('si falla el TTS en una frase, sigue con las demás y guarda el error una vez', async () => {
       const { queue, played, finishAll } = setup({ ttsFails: (text) => text.startsWith('Segunda') });
-      queue.say('Primera frase larga. Segunda frase larga. Tercera frase larga.');
+      queue.say('Primera frase larga.\nSegunda frase larga.\nTercera frase larga.');
       await flush();
       await finishAll();
       expect(played).toEqual(['Primera frase larga.', 'Tercera frase larga.']);
