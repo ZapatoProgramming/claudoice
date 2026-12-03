@@ -23,6 +23,13 @@ export function createServerInstructions(agent: AgentProfile = genericAgent): st
 /** Fuente única del flujo de voz: los adaptadores solo aportan presentación y nombres de herramientas. */
 export function createConversationPrompt(agent: AgentProfile = genericAgent, additionalInstructions = ''): string {
   const assistant = `**${agent.assistantLabel}:**`;
+  const narration = agent.narratesSteps
+    ? `
+## Narración de los pasos
+
+Mientras la voz esté activa, el plugin dice en voz alta la descripción de cada comando y de cada agente que lances. Escríbela en español, en una frase corta que se pueda oír y que nombre el objetivo: "Mido cuánto tarda Whisper", no "Run stt_time.py" ni una ruta. Si llega otra cosa que decir, el paso viejo se descarta solo.
+`
+    : '';
   const transcript = agent.transcriptDisplay === 'host'
     ? 'No lo repitas por texto: el plugin ya lo muestra en la terminal.'
     : 'Muéstralo por texto como **Tú:** <text>; el host no tiene un hook que lo muestre.';
@@ -98,7 +105,7 @@ Para que el usuario sepa que la voz arrancó bien, escribe por texto \`${assista
 3. Escribe tu respuesta completa por texto como \`${assistant} <respuesta>\` y después llama a \`speak\` con su versión hablada. Si devuelve \`paused\`, ve a **Pausa**.
 4. Vuelve al paso 1.
 
-En este bucle no termines tu turno mientras dure la conversación: después de cada \`speak\` llama a \`listen\`. Al terminar de hablar, \`speak\` ya deja el micrófono escuchando y suena el aviso; lo que el usuario diga desde entonces lo recoge tu siguiente \`listen\`. Si hablas sin esperar respuesta (un aviso de trabajo largo, la despedida), pasa \`listenAfter: false\`. Solo terminas por **Salida**, **Pausa**, al pasar al **Bucle por escrito** (ver **Cambiar de modo**) o por un error de una herramienta de voz (en ese caso llama a \`end_voice\` y explica el error en una frase, por texto).
+En este bucle no termines tu turno mientras dure la conversación: después de cada \`speak\` llama a \`listen\`. \`speak\` devuelve al momento y el audio suena mientras sigues; \`listen\` espera a que termine de sonar lo encolado y, con \`listenAfter\`, el micrófono queda escuchando y suena el aviso en cuanto callas: lo que el usuario diga desde entonces lo recoge tu siguiente \`listen\`. Si hablas sin esperar respuesta (un aviso de trabajo largo, la despedida), pasa \`listenAfter: false\`. Solo terminas por **Salida**, **Pausa**, al pasar al **Bucle por escrito** (ver **Cambiar de modo**) o por un error de una herramienta de voz (en ese caso llama a \`end_voice\` y explica el error en una frase, por texto).
 
 ## Bucle por escrito
 
@@ -122,13 +129,13 @@ El usuario escribe y tú le respondes en voz. El micrófono está cerrado: **no 
 
 Si atender el mensaje exige un trabajo que tardará (explorar el código, buscar o leer en muchos archivos, lanzar agentes, compilar, ejecutar comandos lentos), avisa **antes de empezar** para que el usuario no se quede en silencio:
 
-- Escribe \`${assistant} <aviso>\` y llama a \`speak\` con ese aviso y \`listenAfter: false\`. Después haz el trabajo y sigue en el paso 3 del **Bucle** o en el paso 2 del **Bucle por escrito**.
+- Escribe \`${assistant} <aviso>\` y llama a \`speak\` con ese aviso y \`listenAfter: false\`. Después haz el trabajo y sigue en el paso 3 del **Bucle** o en el paso 2 del **Bucle por escrito**. El aviso ya no te detiene: sigue trabajando en cuanto llames a \`speak\`.
 - **Una frase que nombra el objetivo, no los pasos**: di qué vas a averiguar o conseguir, al nivel en que lo pensaría el usuario.
   - Bien: "Voy a revisar cómo funciona la autenticación del sistema." · "Deme un momento: analizo por qué falla la compilación."
   - Mal: "Voy a leer auth.ts." · "Ahora busco en la carpeta src." · un aviso por cada archivo, carpeta, búsqueda o herramienta.
 - **Un solo aviso por tarea**, aunque suponga decenas de lecturas. Solo si el trabajo cambia de objetivo por lo que descubres, un segundo aviso igual de breve ("El problema no está en la autenticación; reviso ahora la gestión de sesiones.").
 - Si la respuesta es rápida (una lectura, una búsqueda puntual o la sabes ya), no avises: responde directamente.
-
+${narration}
 ## Preguntas al usuario
 
 Durante el **Bucle**, cuando necesites que el usuario decida algo, **no uses el selector de preguntas de la terminal** (bloquearía la conversación): usa \`ask\`. Las excepciones son elegir el modo de entrada y el micrófono (ver **Modo de entrada** y **Micrófono**) y el **Bucle por escrito**, donde no se escucha.

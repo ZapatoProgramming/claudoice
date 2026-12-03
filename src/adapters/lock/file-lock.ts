@@ -12,6 +12,8 @@ export interface FileLockConfig {
   readonly path?: string;
   /** Nombre del chat que verán los demás. Por defecto, la carpeta actual. */
   readonly label?: string;
+  /** Socket por el que los hooks del host le envían pasos e interrupciones; se anuncia con la reserva. */
+  readonly channel?: string;
 }
 
 export interface FileLockDeps {
@@ -28,6 +30,7 @@ export interface FileSessionLock extends SessionLock {
 
 interface LockRecord extends LockOwner {
   readonly pid: number;
+  readonly channel?: string;
 }
 
 interface LockFile {
@@ -51,7 +54,8 @@ export function fileSessionLock(config: FileLockConfig = {}, deps: FileLockDeps 
   const now = deps.now ?? Date.now;
   const isAlive = deps.isAlive ?? processIsAlive;
 
-  const newRecord = (): string => JSON.stringify({ id, pid, label, since: now() } satisfies LockRecord);
+  const channel = config.channel ? { channel: config.channel } : {};
+  const newRecord = (): string => JSON.stringify({ id, pid, label, since: now(), ...channel } satisfies LockRecord);
 
   const read = async (): Promise<LockFile> => {
     try {
@@ -120,15 +124,29 @@ export function fileSessionLock(config: FileLockConfig = {}, deps: FileLockDeps 
   };
 }
 
+/** El socket que anuncia quien tiene la voz, si vive y lo anuncia. Lo usan los hooks, que no tienen reserva propia. */
+export async function readVoiceChannel(
+  path: string = DEFAULT_LOCK_PATH,
+  isAlive: (pid: number) => boolean = processIsAlive,
+): Promise<string | undefined> {
+  try {
+    const record = parseRecord(await readFile(path, 'utf8'));
+    return record?.channel && isAlive(record.pid) ? record.channel : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 function parseRecord(text: string): LockRecord | null {
   try {
     const value: unknown = JSON.parse(text);
     if (typeof value !== 'object' || value === null) return null;
-    const { id, pid, label, since } = value as Record<string, unknown>;
+    const { id, pid, label, since, channel } = value as Record<string, unknown>;
     if (typeof id !== 'string' || typeof pid !== 'number' || typeof label !== 'string' || typeof since !== 'number') {
       return null;
     }
-    return { id, pid, label, since };
+    // Una reserva de una versión anterior no anuncia canal: sigue siendo válida.
+    return typeof channel === 'string' && channel !== '' ? { id, pid, label, since, channel } : { id, pid, label, since };
   } catch {
     return null;
   }

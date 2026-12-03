@@ -35,6 +35,13 @@ function fakeSession(name: string, log: string[]) {
     dispose: vi.fn(async () => {
       log.push(`${name}.dispose`);
     }),
+    drained: vi.fn(async () => {}),
+    step: vi.fn((text: string) => {
+      log.push(`${name}.step ${text}`);
+    }),
+    interrupt: vi.fn(() => {
+      log.push(`${name}.interrupt`);
+    }),
   };
   return session satisfies DisposableVoiceSession;
 }
@@ -104,6 +111,37 @@ describe('createReloadableSession', () => {
     await expect(reloadable.listen()).resolves.toEqual({ status: 'ok', text: 's2' });
   });
 
+  it('step e interrupt llegan a la sesión actual', async () => {
+    const { reloadable, log } = setup();
+    await reloadable.start();
+
+    reloadable.step('Mido Whisper');
+    reloadable.interrupt();
+
+    expect(log).toEqual(['build s1', 's1.start', 's1.step Mido Whisper', 's1.interrupt']);
+  });
+
+  it('al recomponer, suelta la sesión anterior cuando su cola termina de sonar', async () => {
+    const { reloadable, log, sessions, edit } = setup();
+    await reloadable.start();
+    let drained!: () => void;
+    sessions[0]!.drained.mockImplementation(
+      () =>
+        new Promise<void>((resolve) => {
+          drained = resolve;
+        }),
+    );
+
+    edit();
+    const starting = reloadable.start();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(log).not.toContain('s1.dispose');
+
+    drained();
+    await starting;
+    expect(log).toEqual(['build s1', 's1.start', 'build s2', 's1.dispose', 's2.start']);
+  });
+
   it('solo recompone en start: el resto de operaciones sigue con la sesión actual', async () => {
     const { reloadable, log, edit } = setup();
     await reloadable.start();
@@ -167,7 +205,8 @@ describe('createReloadableSession', () => {
     edit();
     await reloadable.start();
 
-    expect(log.slice(log.indexOf('build s2'))).toEqual(['build s2', 's1.dispose', 's2.mode:text', 's2.start']);
+    // La anterior se suelta cuando su cola termina de sonar; siempre antes de que empiece la nueva.
+    expect(log.slice(log.indexOf('build s2'))).toEqual(['build s2', 's2.mode:text', 's1.dispose', 's2.start']);
   });
 
   it('pasa a la sesión nueva el modo de entrada elegido al empezar', async () => {

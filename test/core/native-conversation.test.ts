@@ -87,6 +87,7 @@ describe('createNativeConversation', () => {
     await waitFor(() => expect(fake.speak).toHaveBeenCalledWith(expect.objectContaining({
       text: 'He corregido la integración.',
       listenAfter: false,
+      wait: true,
     })));
     await waitFor(() => expect(fake.listen).toHaveBeenCalledTimes(2));
 
@@ -111,6 +112,7 @@ describe('createNativeConversation', () => {
     expect(fake.speak).toHaveBeenCalledWith(expect.objectContaining({
       text: 'Aquí estaré cuando me necesite.',
       listenAfter: false,
+      wait: true,
     }));
     expect(onPaused).not.toHaveBeenCalled();
     expect(fake.voice.end).toHaveBeenCalledOnce();

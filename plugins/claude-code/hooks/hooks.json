@@ -2,11 +2,21 @@
   "hooks": {
     "PreToolUse": [
       {
-        "matcher": "mcp__plugin_claudoice_claudoice__(listen|ask)",
+        "matcher": "mcp__plugin_claudoice_claudoice__(listen|ask|start_voice)",
         "hooks": [
           {
             "type": "command",
             "command": "sh \"${CLAUDE_PLUGIN_ROOT}/server/run-node.sh\" \"${CLAUDE_PLUGIN_ROOT}/server/pre-tool.mjs\""
+          }
+        ]
+      },
+      {
+        "matcher": "Bash|Agent|Task",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "[ -f \"$HOME/.cache/claudoice/voice.lock\" ] || exit 0; sh \"${CLAUDE_PLUGIN_ROOT}/server/run-node.sh\" \"${CLAUDE_PLUGIN_ROOT}/server/narrate.mjs\"",
+            "timeout": 2
           }
         ]
       }
@@ -18,6 +28,17 @@
           {
             "type": "command",
             "command": "sh \"${CLAUDE_PLUGIN_ROOT}/server/run-node.sh\" \"${CLAUDE_PLUGIN_ROOT}/server/echo.mjs\""
+          }
+        ]
+      }
+    ],
+    "UserPromptSubmit": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "[ -f \"$HOME/.cache/claudoice/voice.lock\" ] || exit 0; sh \"${CLAUDE_PLUGIN_ROOT}/server/run-node.sh\" \"${CLAUDE_PLUGIN_ROOT}/server/narrate.mjs\"",
+            "timeout": 2
           }
         ]
       }

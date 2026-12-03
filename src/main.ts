@@ -10,6 +10,7 @@ import {
 } from './adapters/audio/ffmpeg-mic.js';
 import { fileMicrophoneMemory } from './adapters/audio/microphone-memory.js';
 import { builtinProviders } from './adapters/builtin.js';
+import { channelPathFor, listenChannel, reapChannels, type Channel } from './adapters/channel/socket-channel.js';
 import { fileSessionLock } from './adapters/lock/file-lock.js';
 import { createRegistry, unavailablePort, type PortsByKind, type ProviderKind } from './adapters/registry.js';
 import { fileChildRegistry } from './adapters/shared/child-registry.js';
@@ -23,6 +24,7 @@ import { DEFAULT_IDLE_TIMEOUT_MS, createListen } from './core/listen.js';
 import { ASK_MIC_DEVICE, createMicrophoneSelection } from './core/microphone.js';
 import { createReloadableSession } from './core/reloadable-session.js';
 import { createSpeak } from './core/speak.js';
+import { createSpeechQueue } from './core/speech-queue.js';
 import { createVoiceSession } from './core/voice-session.js';
 import { createVoiceMcpServer } from './mcp/server.js';
 
@@ -44,9 +46,16 @@ async function main(): Promise<void> {
     }
   };
 
+  // Solo Claude Code tiene hooks que narran los pasos: su socket se anuncia con la reserva de la voz.
+  const channelPath = agent.profile.id === 'claude-code' ? channelPathFor(process.pid) : undefined;
+  let channel: Channel | undefined;
+
   // Una sesión por conexión stdio. Un host que comparte MCP entre chats necesita un adaptador por conversación.
-  const lock = fileSessionLock({ label: agent.label });
-  process.on('exit', () => lock.releaseSync());
+  const lock = fileSessionLock({ label: agent.label, channel: channelPath });
+  process.on('exit', () => {
+    lock.releaseSync();
+    channel?.closeSync();
+  });
   for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP'] as const) process.once(signal, () => process.exit(0));
   process.stdin.once('end', () => process.exit(0));
 
@@ -87,13 +96,16 @@ async function main(): Promise<void> {
       // Se consulta solo al fallar: listar dispositivos lanza otro ffmpeg.
       describeInput: () => describeMicInput(micDevice()),
     });
-    const speak = createSpeak({ tts, player: afplayPlayer() });
+    const player = afplayPlayer();
+    const speak = createSpeak({ tts, player });
     log(`voz: STT ${config.stt}, TTS ${config.tts}`);
     return createVoiceSession({
       lock,
       listen,
       speak,
       ask: createAsk({ listen, speak }),
+      // `speak` encola y devuelve al momento: la respuesta suena frase a frase mientras Claude sigue trabajando.
+      speechQueue: (hooks) => createSpeechQueue({ tts, player, ...hooks }),
       // Lo costoso de los proveedores (el modelo de Whisper) vive mientras este chat tiene la voz
       // y un margen después por si se retoma; otro chat que tome la voz lo libera al momento.
       resources: [tts],
@@ -112,11 +124,33 @@ async function main(): Promise<void> {
     changed: () => dotEnv.refresh(),
     onBuildError: (error) => log(messageOf(error)),
   });
+  /** La sesión de Claude Code de este servidor: el canal solo atiende sus mensajes, no los de otros chats. */
+  let hostSession: string | undefined;
+  if (channelPath) {
+    // Un servidor que murió de golpe pudo dejar su socket.
+    reapChannels().catch(() => {});
+    listenChannel(channelPath, (message) => {
+      if (!hostSession || message.session !== hostSession) return;
+      if (message.type === 'step') session.step(message.text);
+      else session.interrupt();
+    }).then(
+      (opened) => {
+        channel = opened;
+      },
+      (error) => log(`sin narración de pasos: ${messageOf(error)}`),
+    );
+  }
+
   const server = createVoiceMcpServer(session, {
     version: PACKAGE_VERSION,
     agent: agent.profile,
     // Solo Claude Code tiene un hook que pasa el transcript; otros hosts avisan de lo escrito por su cuenta.
     typedInput: agent.profile.id === 'claude-code' ? queuedInput : undefined,
+    onSession: channelPath
+      ? (sessionId) => {
+        hostSession = sessionId;
+      }
+      : undefined,
   });
 
   await server.connect(new StdioServerTransport());

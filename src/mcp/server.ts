@@ -14,8 +14,10 @@ import { createVoiceSession, type VoiceSession } from '../core/voice-session.js'
 import {
   askInputShape,
   listenInputShape,
+  sessionIdInputShape,
   setMicrophoneInputShape,
   speakInputShape,
+  speakWaitInputShape,
   startVoiceInputShape,
   transcriptPathInputShape,
 } from './schemas.js';
@@ -38,6 +40,11 @@ export interface VoiceMcpServerOptions {
    * y se cortan en cuanto llega un mensaje escrito. Sin esta opción, el argumento no se publica.
    */
   readonly typedInput?: (transcriptPath: string) => TypedInput;
+  /**
+   * Si el host envía pasos e interrupciones por un canal (Claude Code), `start_voice` acepta el id de su sesión y lo
+   * entrega aquí antes de empezar: el canal solo atiende a esa sesión. Sin esta opción, el argumento no se publica.
+   */
+  readonly onSession?: (sessionId: string) => void;
 }
 
 export interface VoiceServerOptions extends VoiceMcpServerOptions {
@@ -79,6 +86,7 @@ export function createVoiceMcpServer(session: VoiceSession, options: VoiceMcpSer
   const agent = options.agent ?? genericAgent;
   // El argumento es opcional: tiparlo siempre presente solo permite leerlo; sin la opción nunca llega.
   const typedInputShape = (options.typedInput ? transcriptPathInputShape : {}) as typeof transcriptPathInputShape;
+  const sessionShape = (options.onSession ? sessionIdInputShape : {}) as typeof sessionIdInputShape;
   const typedInputFor = (transcriptPath: string | undefined) =>
     transcriptPath && options.typedInput ? options.typedInput(transcriptPath) : undefined;
   const server = new McpServer(
@@ -101,6 +109,7 @@ export function createVoiceMcpServer(session: VoiceSession, options: VoiceMcpSer
   );
 
   const hostInputControl = agent.hostInputControl ?? true;
+  const speakWaitShape = (hostInputControl ? speakWaitInputShape : {}) as typeof speakWaitInputShape;
   if (hostInputControl) {
     server.registerTool(
       'set_input_mode',
@@ -131,10 +140,13 @@ export function createVoiceMcpServer(session: VoiceSession, options: VoiceMcpSer
         'pregunta por texto cuál usar y llama a set_microphone antes de escuchar. ' +
         'Pasa input: "voice" si el usuario va a hablar o input: "text" si va a escribir: con "text" no hay ' +
         'chooseMicrophone, no uses listen ni ask y responde con speak.',
-      inputSchema: startVoiceInputShape,
+      inputSchema: { ...startVoiceInputShape, ...sessionShape },
     },
-    async ({ takeover, input }) =>
-      toToolResult(async () => JSON.stringify(await session.start({ takeover, ...(input ? { input } : {}) }))),
+    async ({ takeover, input, sessionId }) =>
+      toToolResult(async () => {
+        if (sessionId) options.onSession?.(sessionId);
+        return JSON.stringify(await session.start({ takeover, ...(input ? { input } : {}) }));
+      }),
   );
 
   server.registerTool(
@@ -192,15 +204,18 @@ export function createVoiceMcpServer(session: VoiceSession, options: VoiceMcpSer
     {
       title: 'Hablar al usuario',
       description:
-        'Dice el texto en voz alta y espera a que termine de sonar. Úsalo con la versión hablada y breve ' +
-        'de tu respuesta: 1–3 frases en texto plano. Al terminar deja el micrófono escuchando ' +
-        '(salvo listenAfter: false o en modo escritura): ' +
-        'lo que el usuario diga desde entonces lo recoge la siguiente llamada a listen. ' +
-        'Devuelve {"status":"ok"} o {"status":"paused"} si otro chat tomó la voz.',
-      inputSchema: speakInputShape,
+        'Encola el texto para decirlo en voz alta y devuelve al momento: sigue trabajando mientras suena. ' +
+        'Úsalo con la versión hablada y breve de tu respuesta: 1–3 frases en texto plano. Con listenAfter ' +
+        '(por defecto), cuando termina de sonar deja el micrófono escuchando (salvo en modo escritura): lo que el ' +
+        'usuario diga desde entonces lo recoge la siguiente llamada a listen, que espera a que termine de sonar lo ' +
+        'encolado. Devuelve {"status":"ok"} o {"status":"paused"} si otro chat tomó la voz.',
+      // La conversación nativa de OpenCode no escucha hasta que calla y, al detenerse, corta la voz.
+      inputSchema: { ...speakInputShape, ...speakWaitShape },
     },
-    async ({ text, listenAfter }, extra) =>
-      toToolResult(async () => JSON.stringify(await session.speak({ text, listenAfter, signal: extra.signal }))),
+    async ({ text, listenAfter, wait }, extra) =>
+      toToolResult(async () =>
+        JSON.stringify(await session.speak({ text, listenAfter, ...(wait ? { wait } : {}), signal: extra.signal })),
+      ),
   );
 
   server.registerTool(

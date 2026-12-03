@@ -98,7 +98,8 @@ export function createNativeConversation(options: NativeConversationOptions): Na
           if (!active) break;
           const controller = new AbortController();
           operation = { kind: 'speak', controller };
-          const result = await voice.speak({ text: replies.shift()!, listenAfter: false, signal: controller.signal });
+          // `wait`: aquí no hay modelo que siga trabajando; abortar la operación debe callar la voz.
+          const result = await voice.speak({ text: replies.shift()!, listenAfter: false, wait: true, signal: controller.signal });
           operation = undefined;
           if (result.status === 'paused') {
             options.onPaused();
@@ -143,7 +144,7 @@ export function createNativeConversation(options: NativeConversationOptions): Na
           if (!active) break;
           const controller = new AbortController();
           operation = { kind: 'speak', controller };
-          await voice.speak({ text: 'Aquí estaré cuando me necesite.', listenAfter: false, signal: controller.signal });
+          await voice.speak({ text: 'Aquí estaré cuando me necesite.', listenAfter: false, wait: true, signal: controller.signal });
           operation = undefined;
           break;
         }

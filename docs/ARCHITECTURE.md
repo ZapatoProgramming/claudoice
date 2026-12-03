@@ -128,10 +128,10 @@ listen / ask ─► MIC_UNAVAILABLE ─► ¿el elegido sigue conectado?
 
 ### Escucha armada (`listen.arm` / `listen.disarm`)
 
-Entre que `speak` termina y el modelo llama a `listen` pasan varios segundos: el modelo tiene que generar su turno. Si el micrófono esperara a esa llamada, el usuario oiría el tink tarde. Por eso la sesión arma la escucha al terminar `speak`:
+Entre que la voz de Claude calla y el modelo llama a `listen` pueden pasar varios segundos. Si el micrófono esperara a esa llamada, el usuario oiría el tink tarde. Por eso la sesión arma la escucha en cuanto la cola de voz se vacía:
 
 ```
-speak ─► disarm ─► open ─► tts + player ─► 100 ms ─► arm      (salvo listenAfter: false)
+speak ─► disarm ─► open ─► encola ─► (frases) ─► 100 ms ─► arm      (salvo listenAfter: false)
 arm ────► tink ya (micro abierto y calibrado); lo que llega (sin el tink) se retiene en memoria
 listen ─► ¿la voz sigue siendo de este chat? no → close
           └─ toma lo armado (o empieza a grabar) ─► endpointer: primero lo retenido, luego lo que llega
@@ -142,9 +142,29 @@ listen ─► ¿la voz sigue siendo de este chat? no → close
 - **Se desarma** (se descarta lo armado, el micrófono sigue abierto) al empezar `speak` o `ask`, que grabarían la voz de Claude.
 - `listenAfter: false` en `speak` evita el tink cuando no se espera respuesta (despedida, aviso de progreso).
 
-## Flujo de `speak`
+## Flujo de `speak`: la cola de voz
 
-`tts.synthesize` → `player.play` (**espera al final del audio**) → pausa de 100 ms → la sesión arma la escucha. La pausa evita que la calibración del micrófono capte la cola de la voz de Claude.
+`speak` encola y devuelve al momento: Claude sigue trabajando mientras suena (`core/speech-queue.ts`).
+
+- **Frase a frase**: `splitSentences` parte la respuesta; mientras suena una frase se genera la siguiente, y nunca más de una por delante. La primera palabra llega en cuanto está la primera frase.
+- **Respuestas y pasos**: las respuestas nunca se descartan. Un paso (lo que Claude está haciendo) solo suena si es lo último de la cola y tiene menos de 8 s; si llega otro paso o una respuesta, se descarta.
+- **Reserva**: cada frase suena bajo la reserva de la voz, como cualquier operación. Si otro chat la toma, la cola se corta y lo pendiente se descarta.
+- **Silencio antes de escuchar**: `listen` y `ask` esperan a que la cola se vacíe; tras la última frase hay una pausa de 100 ms para que la calibración del micrófono no capte la cola de la voz de Claude. Mientras el micrófono graba, los pasos no suenan.
+- **Errores**: un fallo de síntesis o reproducción ocurre después de que `speak` devolviera; lo informa la siguiente operación de voz.
+- `ask` lee la pregunta en bloque, tras la cola. La conversación nativa de OpenCode usa `speak` con `wait: true`.
+
+### Canal de pasos (Claude Code)
+
+Los hooks del host no pueden llamar al servidor MCP: son procesos aparte. Cada servidor de Claude Code escucha en un socket Unix (`~/.cache/claudoice/channels/<pid>.sock`, permisos 0600) y lo anuncia en `voice.lock` con la reserva. El hook lee la reserva y envía una línea JSON:
+
+```
+PreToolUse (Bash, Agent) ─► narrate.mjs ─► {"type":"step","text":<description>} ─► cola: paso
+UserPromptSubmit         ─► narrate.mjs ─► {"type":"interrupt"}                ─► termina la frase y calla
+```
+
+- Sin `voice.lock`, el hook sale en `sh` sin arrancar Node; con él, tarda unos 50 ms y nunca más de 300 ms.
+- El servidor solo atiende los mensajes de su sesión: el hook de `start_voice` le pasa el `session_id` de Claude Code.
+- Al arrancar, el servidor borra los sockets de procesos muertos.
 
 ## Flujo de `ask`
 

@@ -15,6 +15,7 @@ const entries = {
   'claudoice.mjs': join(dist, 'main.js'),
   'pre-tool.mjs': join(dist, 'agents', 'claude-code', 'pre-tool-main.js'),
   'echo.mjs': join(dist, 'agents', 'claude-code', 'echo-main.js'),
+  'narrate.mjs': join(dist, 'agents', 'claude-code', 'narrate-main.js'),
 };
 // Solo lo que el plugin ejecuta. Nunca src/voices_references: son voces de personas reales.
 const assets = {

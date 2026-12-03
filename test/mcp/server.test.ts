@@ -117,6 +117,8 @@ describe('createVoiceServer', () => {
       speak: vi.fn<VoiceSession['speak']>(async () => ({ status: 'ok' })),
       ask: vi.fn<VoiceSession['ask']>(async () => ({ status: 'selected', option: 1, label: 'Sí', text: 'sí' })),
       selectMicrophone: vi.fn<VoiceSession['selectMicrophone']>(async (microphone) => ({ status: 'ok', microphone })),
+      step: vi.fn<VoiceSession['step']>(),
+      interrupt: vi.fn<VoiceSession['interrupt']>(),
     } satisfies VoiceSession;
     const client = await connectServer(createVoiceMcpServer(session, { agent: opencodeAgent }));
 
@@ -213,6 +215,8 @@ describe('createVoiceServer', () => {
         speak: vi.fn<VoiceSession['speak']>(async () => ({ status: 'ok' })),
         ask: vi.fn<VoiceSession['ask']>(async () => ({ status: 'typed' })),
         selectMicrophone: vi.fn<VoiceSession['selectMicrophone']>(async (microphone) => ({ status: 'ok', microphone })),
+      step: vi.fn<VoiceSession['step']>(),
+      interrupt: vi.fn<VoiceSession['interrupt']>(),
       } satisfies VoiceSession;
     }
     const schemaOf = async (client: Client, name: string) =>
@@ -421,6 +425,68 @@ describe('createVoiceServer', () => {
 
       expect(jsonOf(await chatA.callTool({ name: 'end_voice', arguments: {} }))).toEqual({ status: 'ended' });
       expect(jsonOf(await chatB.callTool({ name: 'start_voice', arguments: {} }))).toEqual({ status: 'started' });
+    });
+  });
+
+  describe('sesión del host', () => {
+    function hostSession() {
+      return {
+        start: vi.fn<VoiceSession['start']>(async () => ({ status: 'started' })),
+        end: vi.fn<VoiceSession['end']>(async () => {}),
+        setInputMode: vi.fn<VoiceSession['setInputMode']>(async () => {}),
+        listen: vi.fn<VoiceSession['listen']>(async () => ({ status: 'no_speech' })),
+        speak: vi.fn<VoiceSession['speak']>(async () => ({ status: 'ok' })),
+        ask: vi.fn<VoiceSession['ask']>(async () => ({ status: 'no_answer' })),
+        selectMicrophone: vi.fn<VoiceSession['selectMicrophone']>(async (microphone) => ({ status: 'ok', microphone })),
+        step: vi.fn<VoiceSession['step']>(),
+        interrupt: vi.fn<VoiceSession['interrupt']>(),
+      } satisfies VoiceSession;
+    }
+
+    it('start_voice con sessionId avisa de la sesión antes de empezar', async () => {
+      const session = hostSession();
+      const onSession = vi.fn((_sessionId: string) => {
+        expect(session.start).not.toHaveBeenCalled();
+      });
+      const client = await connectServer(createVoiceMcpServer(session, { agent: claudeCodeAgent, onSession }));
+
+      await client.callTool({ name: 'start_voice', arguments: { sessionId: 'abc' } });
+
+      expect(onSession).toHaveBeenCalledExactlyOnceWith('abc');
+      expect(session.start).toHaveBeenCalledWith({ takeover: undefined });
+    });
+
+    it('start_voice sin sessionId no avisa', async () => {
+      const onSession = vi.fn();
+      const client = await connectServer(createVoiceMcpServer(hostSession(), { agent: claudeCodeAgent, onSession }));
+
+      await client.callTool({ name: 'start_voice', arguments: {} });
+
+      expect(onSession).not.toHaveBeenCalled();
+    });
+
+    it('con un host que alterna voz y texto (OpenCode), speak acepta wait y lo pasa a la sesión', async () => {
+      const session = hostSession();
+      const client = await connectServer(createVoiceMcpServer(session, { agent: opencodeAgent }));
+
+      await client.callTool({ name: 'speak', arguments: { text: 'Hola.', listenAfter: false, wait: true } });
+
+      expect(session.speak).toHaveBeenCalledWith(expect.objectContaining({ text: 'Hola.', wait: true }));
+    });
+
+    it('en Claude Code, speak no publica wait', async () => {
+      const client = await connectServer(createVoiceMcpServer(hostSession(), { agent: claudeCodeAgent }));
+      const speak = (await client.listTools()).tools.find((tool) => tool.name === 'speak')!;
+
+      expect(speak.inputSchema.properties).not.toHaveProperty('wait');
+    });
+
+    it('speak dice que devuelve al momento, no que espera a que termine de sonar', async () => {
+      const client = await connectServer(createVoiceMcpServer(hostSession(), { agent: claudeCodeAgent }));
+      const speak = (await client.listTools()).tools.find((tool) => tool.name === 'speak')!;
+
+      expect(speak.description).not.toContain('Dice el texto en voz alta y espera a que termine de sonar');
+      expect(speak.description).toContain('devuelve al momento');
     });
   });
 });

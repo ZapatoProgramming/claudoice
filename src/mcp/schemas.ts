@@ -49,6 +49,19 @@ export const setMicrophoneInputShape = {
     .describe('Nombre exacto del micrófono, tal como aparece en `available`.'),
 };
 
+/** Solo se publica para hosts que alternan voz y texto (la conversación nativa de OpenCode). */
+export const speakWaitInputShape = {
+  wait: z
+    .boolean()
+    .optional()
+    .describe('true para que speak no devuelva hasta que termine de sonar; cancelarlo calla la voz.'),
+};
+
+/** Solo se publica si el host tiene canal de pasos; lo rellena su hook, nunca el modelo. */
+export const sessionIdInputShape = {
+  sessionId: z.string().min(1).optional().describe('Lo añade el host automáticamente. No lo pases.'),
+};
+
 export const startVoiceInputShape = {
   takeover: z
     .boolean()

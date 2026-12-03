@@ -73,7 +73,7 @@ export async function connectVoiceBridge(directory: string, nodeBinary = 'node',
       await call('set_input_mode', { mode }, z.object({ status: z.literal('ok') }));
     },
     listen: ({ signal, maxSeconds } = {}) => call('listen', maxSeconds ? { maxSeconds } : {}, listenResult, signal),
-    speak: ({ text, listenAfter, signal }) => call('speak', { text, listenAfter }, spoken, signal),
+    speak: ({ text, listenAfter, wait, signal }) => call('speak', { text, listenAfter, ...(wait ? { wait } : {}) }, spoken, signal),
     selectMicrophone: (name) => call('set_microphone', { name }, selectMicrophoneResult),
     async end() { await call('end_voice', {}, z.object({ status: z.literal('ended') })); },
     close: () => client.close(),

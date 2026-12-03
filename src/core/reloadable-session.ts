@@ -68,7 +68,8 @@ export function createReloadableSession(options: ReloadableSessionOptions): Voic
       if (stale && inFlight === 0) {
         rebuilt = true;
         const previous = rebuild();
-        disposing = previous ? previous.dispose().catch(() => {}) : Promise.resolve();
+        // Lo que la sesión anterior tenía en la cola termina de sonar antes de soltarla.
+        disposing = previous ? previous.drained().then(() => previous.dispose()).catch(() => {}) : Promise.resolve();
         if (inputMode === 'text') await current?.setInputMode('text');
       }
       await disposing;
@@ -96,5 +97,8 @@ export function createReloadableSession(options: ReloadableSessionOptions): Voic
     ask: (request) => run((session) => session.ask(request)),
     // La elección vive fuera de la sesión (la comparten la anterior y la que la sustituye), así que no se pierde al recomponer.
     selectMicrophone: (name) => run((session) => session.selectMicrophone(name)),
+    // Llegan por el canal en cualquier momento: sin sesión, no hay nada que decir ni que callar.
+    step: (text) => current?.step(text),
+    interrupt: () => current?.interrupt(),
   };
 }

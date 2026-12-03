@@ -24,6 +24,16 @@ describe('conversación compartida entre agentes', () => {
     expect(createServerInstructions(claudeCodeAgent)).toContain('no las dupliques');
   });
 
+  it('explica que speak devuelve al momento y, en Claude Code, cómo describir los pasos que se narran', () => {
+    const command = createClaudeConverseCommand();
+    expect(command).toContain('devuelve al momento');
+    expect(command).not.toContain('Al terminar de hablar, `speak` ya deja el micrófono escuchando');
+    expect(command).toContain('## Narración de los pasos');
+    expect(command).toContain('"Mido cuánto tarda Whisper"');
+    expect(createConversationPrompt(opencodeAgent)).not.toContain('## Narración de los pasos');
+    expect(createConversationPrompt(opencodeAgent)).toContain('devuelve al momento');
+  });
+
   it('pregunta si el usuario va a hablar o a escribir y conversa por escrito sin micrófono', () => {
     const command = createClaudeConverseCommand();
     expect(command).toContain('¿Va a hablar o solo a escribir?');

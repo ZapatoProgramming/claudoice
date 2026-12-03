@@ -3,7 +3,7 @@ import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { fileSessionLock, type FileLockDeps } from '../../src/adapters/lock/file-lock.js';
+import { fileSessionLock, readVoiceChannel, type FileLockDeps } from '../../src/adapters/lock/file-lock.js';
 
 let dir: string;
 let path: string;
@@ -21,6 +21,45 @@ beforeEach(async () => {
 
 afterEach(async () => {
   await rm(dir, { recursive: true, force: true });
+});
+
+describe('canal anunciado en la reserva', () => {
+  const lockWithChannel = (label: string, pid: number) =>
+    fileSessionLock(
+      { path, label, channel: `/tmp/${pid}.sock` },
+      { id: `id-${label}`, pid, now: () => 5_000, isAlive: (p) => alive.has(p) },
+    );
+
+  it('el registro incluye el canal', async () => {
+    await lockWithChannel('A', 101).acquire();
+    expect(JSON.parse(readFileSync(path, 'utf8'))).toEqual({
+      id: 'id-A',
+      pid: 101,
+      label: 'A',
+      since: 5_000,
+      channel: '/tmp/101.sock',
+    });
+  });
+
+  it('readVoiceChannel devuelve el canal del dueño vivo', async () => {
+    await lockWithChannel('A', 101).acquire();
+    await expect(readVoiceChannel(path, (p) => alive.has(p))).resolves.toBe('/tmp/101.sock');
+  });
+
+  it('readVoiceChannel no devuelve nada sin reserva, sin canal o con el dueño muerto', async () => {
+    await expect(readVoiceChannel(path, (p) => alive.has(p))).resolves.toBeUndefined();
+    await lockAs('A', 101).acquire();
+    await expect(readVoiceChannel(path, (p) => alive.has(p))).resolves.toBeUndefined();
+    await lockAs('A', 101).release();
+    await lockWithChannel('B', 202).acquire();
+    alive.delete(202);
+    await expect(readVoiceChannel(path, (p) => alive.has(p))).resolves.toBeUndefined();
+  });
+
+  it('una reserva con canal sigue siendo válida para los demás', async () => {
+    await lockWithChannel('A', 101).acquire();
+    await expect(lockAs('B', 202).owner()).resolves.toEqual({ id: 'id-A', label: 'A', since: 5_000 });
+  });
 });
 
 describe('fileSessionLock', () => {

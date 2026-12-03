@@ -4,9 +4,15 @@ import { VoiceError } from '../../src/core/errors.js';
 import type { Listen, ListenResult } from '../../src/core/listen.js';
 import { createMemoryLockHub } from '../../src/core/memory-lock.js';
 import { createMicrophoneSelection } from '../../src/core/microphone.js';
-import type { SessionLock, TypedInput, VoiceResource } from '../../src/core/ports.js';
+import type { AudioPlayer, SessionLock, TextToSpeech, TypedInput, VoiceResource } from '../../src/core/ports.js';
 import type { Speak } from '../../src/core/speak.js';
-import { createVoiceSession } from '../../src/core/voice-session.js';
+import {
+  createSpeechQueue,
+  type PlaybackOutcome,
+  type SpeechQueue,
+  type SpeechQueueHooks,
+} from '../../src/core/speech-queue.js';
+import { createVoiceSession, type VoiceSession } from '../../src/core/voice-session.js';
 
 const MINUTE = 60_000;
 
@@ -1066,6 +1072,349 @@ describe('createVoiceSession', () => {
     it('sin selección de micrófono, selectMicrophone es un error de configuración', async () => {
       const { a } = setup();
       await expect(a.selectMicrophone('AirPods')).rejects.toMatchObject({ code: 'CONFIG_INVALID' });
+    });
+  });
+
+  describe('cola de voz', () => {
+    const flush = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
+
+    /** Cola simulada: anota lo que recibe y no termina de sonar hasta que el test llama a `drain`. */
+    function fakeQueue(log: string[]) {
+      let hooks: Required<SpeechQueueHooks> | undefined;
+      let sounding = false;
+      let waiters: Array<() => void> = [];
+      let error: VoiceError | undefined;
+      const queue: SpeechQueue = {
+        say: (text) => {
+          log.push(`say ${text}`);
+          sounding = true;
+        },
+        step: (text) => {
+          log.push(`step ${text}`);
+        },
+        interrupt: () => {
+          log.push('interrupt');
+        },
+        stop: () => {
+          log.push('stop');
+        },
+        idle: (signal) => {
+          if (!sounding) return Promise.resolve();
+          return new Promise((resolve) => {
+            waiters.push(resolve);
+            signal?.addEventListener('abort', () => resolve(), { once: true });
+          });
+        },
+        takeError: () => {
+          const taken = error;
+          error = undefined;
+          return taken;
+        },
+      };
+      return {
+        factory: (given: Required<SpeechQueueHooks>) => {
+          hooks = given;
+          return queue;
+        },
+        /** Termina de sonar todo lo encolado. */
+        drain: (outcome: PlaybackOutcome = 'ok') => {
+          sounding = false;
+          const resolved = waiters;
+          waiters = [];
+          for (const resolve of resolved) resolve();
+          hooks?.onIdle(outcome);
+        },
+        fail: (failure: VoiceError) => {
+          error = failure;
+        },
+      };
+    }
+
+    function setupQueue(options: { ask?: Ask; endDrainLimitMs?: number } = {}) {
+      const log: string[] = [];
+      const fake = fakeQueue(log);
+      const listen: Listen = Object.assign(
+        async () => {
+          log.push('listen');
+          return { status: 'ok' as const, text: 'hola' };
+        },
+        {
+          arm: () => {
+            log.push('arm');
+          },
+          disarm: () => {
+            log.push('disarm');
+          },
+          open: () => {},
+          close: async () => {},
+        },
+      );
+      const session = createVoiceSession({
+        lock: createMemoryLockHub().lockFor('Proyecto A'),
+        checkIntervalMs: 5,
+        listen,
+        speak: async () => {
+          log.push('speak bloqueante');
+        },
+        ask: options.ask ?? (async () => ({ status: 'no_answer' })),
+        speechQueue: fake.factory,
+        endDrainLimitMs: options.endDrainLimitMs,
+      });
+      return { session, log, ...fake };
+    }
+
+    it('speak encola el texto y devuelve ok antes de que termine de sonar', async () => {
+      const { session, log } = setupQueue();
+      await session.start();
+      await expect(session.speak({ text: 'Hola.' })).resolves.toEqual({ status: 'ok' });
+      expect(log).toEqual(['disarm', 'say Hola.']);
+    });
+
+    it('speak rechaza un texto sin nada que decir y no encola nada', async () => {
+      const { session, log } = setupQueue();
+      await session.start();
+      await expect(session.speak({ text: '...' })).rejects.toMatchObject({ code: 'INVALID_INPUT' });
+      expect(log.filter((entry) => entry.startsWith('say'))).toEqual([]);
+    });
+
+    it('listen espera a que la cola termine de sonar', async () => {
+      const { session, log, drain } = setupQueue();
+      await session.start();
+      await session.speak({ text: 'Hola.', listenAfter: false });
+      const heard = session.listen();
+      await flush();
+      expect(log).not.toContain('listen');
+      drain();
+      await expect(heard).resolves.toEqual({ status: 'ok', text: 'hola' });
+      expect(log).toContain('listen');
+    });
+
+    it('speak arma el micrófono cuando la cola se vacía, no antes', async () => {
+      const { session, log, drain } = setupQueue();
+      await session.start();
+      await session.speak({ text: 'Hola.' });
+      expect(log).not.toContain('arm');
+      drain();
+      expect(log).toEqual(['disarm', 'say Hola.', 'arm']);
+    });
+
+    it('con listenAfter: false o en modo texto, la cola vacía no arma el micrófono', async () => {
+      const { session, log, drain } = setupQueue();
+      await session.start();
+      await session.speak({ text: 'Hola.', listenAfter: false });
+      drain();
+      await session.start({ input: 'text' });
+      await session.speak({ text: 'Adiós.' });
+      drain();
+      expect(log).not.toContain('arm');
+    });
+
+    it('los pasos llegan a la cola solo durante la conversación y mientras no se escucha', async () => {
+      const { session, log, drain } = setupQueue();
+      session.step('antes de empezar');
+      await session.start();
+      session.step('trabajando');
+      await session.speak({ text: 'Hola.' });
+      drain();
+      session.step('con el micrófono armado');
+      await session.listen();
+      session.step('tras escuchar');
+      await session.end();
+      session.step('tras terminar');
+      expect(log.filter((entry) => entry.startsWith('step'))).toEqual(['step trabajando', 'step tras escuchar']);
+    });
+
+    it('durante ask los pasos no llegan a la cola', async () => {
+      let session: VoiceSession | undefined;
+      const fixture = setupQueue({
+        ask: async () => {
+          session?.step('durante ask');
+          return { status: 'no_answer' };
+        },
+      });
+      session = fixture.session;
+      await session.start();
+      await session.ask({ question: '¿Seguimos?', options: [{ label: 'Sí' }, { label: 'No' }] });
+      expect(fixture.log).not.toContain('step durante ask');
+    });
+
+    it('interrupt llega a la cola', async () => {
+      const { session, log } = setupQueue();
+      await session.start();
+      session.interrupt();
+      expect(log).toEqual(['interrupt']);
+    });
+
+    it('el siguiente speak o listen devuelve el error de la cola, una sola vez', async () => {
+      const { session, fail, drain } = setupQueue();
+      await session.start();
+      fail(new VoiceError('PROVIDER_FAILED', 'sin voz'));
+      await expect(session.speak({ text: 'Hola.', listenAfter: false })).rejects.toMatchObject({ code: 'PROVIDER_FAILED' });
+      await expect(session.speak({ text: 'Hola.', listenAfter: false })).resolves.toEqual({ status: 'ok' });
+      drain();
+      fail(new VoiceError('PLAYBACK_FAILED', 'sin altavoz'));
+      await expect(session.listen()).rejects.toMatchObject({ code: 'PLAYBACK_FAILED' });
+    });
+
+    it('end espera a que la cola termine de sonar', async () => {
+      const { session, log, drain } = setupQueue();
+      await session.start();
+      await session.speak({ text: 'Aquí estaré.', listenAfter: false });
+      let ended = false;
+      const ending = session.end().then(() => {
+        ended = true;
+      });
+      await flush();
+      expect(ended).toBe(false);
+      drain();
+      await ending;
+      expect(log).not.toContain('stop');
+    });
+
+    it('end corta la cola si sigue sonando pasado el límite', async () => {
+      const { session, log } = setupQueue({ endDrainLimitMs: 20 });
+      await session.start();
+      await session.speak({ text: 'Una respuesta muy larga.', listenAfter: false });
+      await session.end();
+      expect(log).toContain('stop');
+    });
+
+    it('speak con wait: true resuelve tras sonar, y abortarlo corta la cola', async () => {
+      const { session, log, drain } = setupQueue();
+      await session.start();
+      let spoken = false;
+      const speaking = session.speak({ text: 'Hola.', listenAfter: false, wait: true }).then(() => {
+        spoken = true;
+      });
+      await flush();
+      expect(spoken).toBe(false);
+      drain();
+      await speaking;
+
+      const controller = new AbortController();
+      const cut = session.speak({ text: 'Otra frase.', listenAfter: false, wait: true, signal: controller.signal });
+      await flush();
+      controller.abort();
+      await cut;
+      expect(log).toContain('stop');
+    });
+
+    it('ask tras speak no arma el micrófono antes de leer la pregunta', async () => {
+      let armed = false;
+      const armedDuringAsk: boolean[] = [];
+      const listen: Listen = Object.assign(async () => ({ status: 'no_speech' as const }), {
+        arm: () => {
+          armed = true;
+        },
+        disarm: () => {
+          armed = false;
+        },
+        open: () => {},
+        close: async () => {},
+      });
+      const player: AudioPlayer = { play: () => new Promise<void>((resolve) => setTimeout(resolve, 5)) };
+      const tts: TextToSpeech = {
+        id: 'falso',
+        synthesize: async (text) => ({ data: new TextEncoder().encode(text), mimeType: 'audio/wav' }),
+      };
+      const session = createVoiceSession({
+        lock: createMemoryLockHub().lockFor('Proyecto A'),
+        checkIntervalMs: 5,
+        listen,
+        speak: async () => {},
+        ask: async () => {
+          armedDuringAsk.push(armed);
+          return { status: 'no_answer' };
+        },
+        speechQueue: (hooks) => createSpeechQueue({ tts, player, ...hooks, settleMs: 0 }),
+      });
+      await session.start();
+      await session.speak({ text: 'Le cuento lo que encontré.' });
+      await session.ask({ question: '¿Seguimos?', options: [{ label: 'Sí' }, { label: 'No' }] });
+      expect(armedDuringAsk).toEqual([false]);
+    });
+
+    it('un speak nuevo no deja que el anterior arme el micrófono mientras suena', async () => {
+      const { session, log, drain } = setupQueue();
+      await session.start();
+      await session.speak({ text: 'Primera respuesta.' });
+      const speaking = session.speak({ text: 'Segunda respuesta.', listenAfter: false });
+      drain();
+      await speaking;
+      drain();
+      expect(log).not.toContain('arm');
+    });
+
+    it('tras interrupt, la cola vacía no arma el micrófono y los pasos siguen sonando', async () => {
+      const { session, log, drain } = setupQueue();
+      await session.start();
+      await session.speak({ text: 'Una respuesta larga.' });
+      session.interrupt();
+      drain();
+      session.step('Reviso lo que escribió');
+      expect(log).not.toContain('arm');
+      expect(log).toContain('step Reviso lo que escribió');
+    });
+
+    it('interrupt con el micrófono ya armado lo desarma y deja sonar los pasos', async () => {
+      const { session, log, drain } = setupQueue();
+      await session.start();
+      await session.speak({ text: 'Una respuesta.' });
+      drain();
+      expect(log).toContain('arm');
+      session.interrupt();
+      session.step('Reviso lo que escribió');
+      expect(log).toContain('disarm');
+      expect(log).toContain('step Reviso lo que escribió');
+    });
+
+    it('mientras listen espera a que la cola calle, no se aceptan pasos nuevos', async () => {
+      const { session, log, drain } = setupQueue();
+      await session.start();
+      await session.speak({ text: 'Hola.', listenAfter: false });
+      const heard = session.listen();
+      await flush();
+      session.step('Un agente en segundo plano');
+      drain();
+      await heard;
+      expect(log).not.toContain('step Un agente en segundo plano');
+    });
+
+    it('si otro chat toma la voz mientras suena la cola, se corta y el siguiente speak devuelve paused', async () => {
+      const hub = createMemoryLockHub();
+      const signals: AbortSignal[] = [];
+      const player: AudioPlayer = {
+        play: (_clip, { signal } = {}) =>
+          new Promise<void>((_, reject) => {
+            if (signal) signals.push(signal);
+            signal?.addEventListener('abort', () => reject(new VoiceError('ABORTED', 'cancelado')), { once: true });
+          }),
+      };
+      const tts: TextToSpeech = {
+        id: 'falso',
+        synthesize: async (text) => ({ data: new TextEncoder().encode(text), mimeType: 'audio/wav' }),
+      };
+      const sessionFor = (label: string) =>
+        createVoiceSession({
+          lock: hub.lockFor(label),
+          checkIntervalMs: 5,
+          listen: async () => ({ status: 'no_speech' }),
+          speak: async () => {},
+          ask: async () => ({ status: 'no_answer' }),
+          speechQueue: (hooks) => createSpeechQueue({ tts, player, ...hooks }),
+        });
+      const a = sessionFor('Proyecto A');
+      const b = sessionFor('Proyecto B');
+      await a.start();
+      await a.speak({ text: 'Primera frase larga. Segunda frase larga.', listenAfter: false });
+      await flush();
+      expect(signals).toHaveLength(1);
+
+      await b.start({ takeover: true });
+      await new Promise((resolve) => setTimeout(resolve, 30));
+      expect(signals[0]?.aborted).toBe(true);
+      expect(signals).toHaveLength(1);
+      await expect(a.speak({ text: 'Hola.' })).resolves.toMatchObject({ status: 'paused' });
     });
   });
 });

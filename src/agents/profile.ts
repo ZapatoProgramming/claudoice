@@ -17,6 +17,8 @@ export interface AgentProfile {
    * Por defecto, `true`.
    */
   readonly hostInputControl?: boolean;
+  /** Un hook del host envía la descripción de cada comando y agente para decirla en voz. Por defecto, `false`. */
+  readonly narratesSteps?: boolean;
 }
 
 export const genericAgent: AgentProfile = {
@@ -36,6 +38,7 @@ export const claudeCodeAgent: AgentProfile = {
   transcriptDisplay: 'host',
   projectDirectoryEnv: 'CLAUDE_PROJECT_DIR',
   hostInputControl: false,
+  narratesSteps: true,
 };
 
 /** Perfil MCP de OpenCode; el aislamiento por sessionID lo proporciona el adaptador TUI nativo. */
