@@ -86,7 +86,7 @@ En un Mac con poca memoria o disco, ofrece uno menor: `sh ".../download-model.sh
   "$DATA/.venv/bin/python" "${CLAUDE_PLUGIN_ROOT}/server/scripts/kokoro-server.py" --download-only --voice em_santa
   ```
   Voces en español: `ef_dora`, `em_alex`, `em_santa` (`KOKORO_VOICE`). Con una voz de otro idioma, pasa también su primera letra en `--lang`.
-- **f5tts**: el venv igual, con `f5-tts soundfile`. El usuario aporta un audio de 5–12 s de **una sola voz sin ruido** y su transcripción exacta: guárdalos como `$DATA/voices/ref_5s.wav` y `$DATA/voices/ref_5s.txt` (o pon otras rutas en `F5TTS_REF_AUDIO` y `F5TTS_REF_TEXT`). Clonar la voz de otra persona requiere su permiso: si el audio no es del usuario, pregúntaselo. Después descarga el modelo (~1,4 GB):
+- **f5tts**: el venv igual, con `f5-tts soundfile`. El usuario aporta un audio de 5–12 s de **una sola voz** (Claudoice le quita el ruido de fondo antes de usarlo; `CLAUDOICE_CLEAN_REF_AUDIO=false` lo usa tal cual) y su transcripción exacta: guárdalos como `$DATA/voices/ref_5s.wav` y `$DATA/voices/ref_5s.txt` (o pon otras rutas en `F5TTS_REF_AUDIO` y `F5TTS_REF_TEXT`). Clonar la voz de otra persona requiere su permiso: si el audio no es del usuario, pregúntaselo. Después descarga el modelo (~1,4 GB):
   ```sh
   python3.12 -m venv "$DATA/.venv" && "$DATA/.venv/bin/pip" install f5-tts soundfile
   "$DATA/.venv/bin/python" "${CLAUDE_PLUGIN_ROOT}/server/scripts/f5tts-server.py" --download-only

@@ -40,6 +40,8 @@ Con el plugin de Claude Code, `/claudoice:setup` instala todo esto por ti: solo 
 
 Claudoice **no trae ninguna voz de referencia**: cada quien usa la suya. Graba 5–12 s de tu voz (una sola persona, sin música ni ruido), guárdala como `voices/ref_5s.wav` en la carpeta de datos (o `src/voices_references/` en el repo) y escribe en `ref_5s.txt` lo que dices, palabra por palabra. Solo puedes usar la voz de otra persona si te ha dado permiso.
 
+Antes de clonarla, Claudoice le quita el ruido de fondo (zumbidos, siseo, golpes de aire en el micrófono) con ffmpeg y RNNoise: si no, el modelo copia el ruido junto con la voz y lo repite en cada frase. Tu archivo no se toca; la copia limpia se guarda en `~/.cache/claudoice/voices/` y se rehace si cambias el audio. Para usarlo tal cual, pon `CLAUDOICE_CLEAN_REF_AUDIO=false`.
+
 Los audios de referencia no se suben nunca a git: `.gitignore` los excluye y el plugin empaquetado no los incluye.
 
 ## Instalación en Claude Code
@@ -162,6 +164,7 @@ El `.env` está en `~/.claude/plugins/data/claudoice-claudoice/` con el plugin i
 | `KOKORO_VOICE` | `em_santa` | Voz (`ef_dora`, `em_alex`, `em_santa` en español; `af_heart`, `bf_emma`… en inglés) |
 | `KOKORO_LANG` | primera letra de `KOKORO_VOICE` | Idioma de Kokoro (`e` español, `a` inglés americano, `b` británico…); solo para forzar otro |
 | `KOKORO_SPEED` | `1` | Velocidad; por debajo de 1 suena más pausada |
+| `CLAUDOICE_CLEAN_REF_AUDIO` | `true` | Quitar el ruido de fondo de la voz de referencia antes de clonarla (`f5tts` y `qwen3tts`) |
 | `F5TTS_PYTHON` | `.venv/bin/python` de la configuración | Python con `f5-tts` que ejecuta `scripts/f5tts-server.py` |
 | `F5TTS_REF_AUDIO` | `voices/ref_5s.wav` (plugin) o `src/voices_references/ref_5s.wav` (repo) | Audio de la voz a clonar (5–12 s, una sola voz, sin ruido) |
 | `F5TTS_REF_TEXT` | `voices/ref_5s.txt` (plugin) o `src/voices_references/ref_5s.txt` (repo) | Archivo con la transcripción exacta de ese audio |

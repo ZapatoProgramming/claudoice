@@ -255,6 +255,13 @@ export {
   type VoiceReference,
 } from './adapters/shared/local-tts.js';
 export {
+  CLEANUP_FILTER,
+  DEFAULT_CLEAN_VOICES_DIR,
+  DENOISE_MODEL,
+  cleanVoiceReference,
+  type CleanVoiceReferenceDeps,
+} from './adapters/shared/voice-cleanup.js';
+export {
   DATA_LAYOUT,
   PACKAGE_ROOT,
   PACKAGE_VERSION,

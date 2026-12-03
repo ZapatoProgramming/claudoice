@@ -24,6 +24,8 @@ const assets = {
   'scripts/kokoro-server.py': join(root, 'scripts', 'kokoro-server.py'),
   'scripts/f5tts-server.py': join(root, 'scripts', 'f5tts-server.py'),
   'scripts/qwen3tts-server.py': join(root, 'scripts', 'qwen3tts-server.py'),
+  // Modelo de RNNoise con el que se limpia el ruido de la voz de referencia antes de clonarla.
+  'scripts/rnnoise-sh.rnnn': join(root, 'scripts', 'rnnoise-sh.rnnn'),
   'scripts/download-model.sh': join(root, 'scripts', 'download-model.sh'),
   'env.example': join(root, '.env.example'),
 };

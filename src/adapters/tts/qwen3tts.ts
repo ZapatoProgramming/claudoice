@@ -5,6 +5,7 @@ import { fileChildRegistry } from '../shared/child-registry.js';
 import type { LaunchLocalServerDeps, LocalServer } from '../shared/local-server.js';
 import { launchPythonTtsServer, localServerTts, requireVoiceReference } from '../shared/local-tts.js';
 import { DEFAULT_REF_AUDIO, DEFAULT_REF_TEXT, PROJECT_PYTHON, fileExists, scriptPath } from '../shared/paths.js';
+import { cleanVoiceReference } from '../shared/voice-cleanup.js';
 
 /** El .venv de los datos del usuario, donde se instala mlx-audio. */
 export const DEFAULT_QWEN3TTS_PYTHON = PROJECT_PYTHON;
@@ -29,6 +30,8 @@ export const qwen3ttsConfigSchema = z.object({
   refAudio: z.string().min(1).default(DEFAULT_QWEN3TTS_REF_AUDIO),
   /** Archivo de texto con la transcripción exacta de `refAudio`. */
   refText: z.string().min(1).default(DEFAULT_QWEN3TTS_REF_TEXT),
+  /** Quitar el ruido de fondo de `refAudio` antes de clonarla, para que no se clone con la voz. */
+  cleanRefAudio: z.stringbool({ error: 'CLAUDOICE_CLEAN_REF_AUDIO debe ser true o false' }).default(true),
   /** Un modelo Base de mlx-community (solo los Base clonan una voz). */
   model: z.string().min(1).default(DEFAULT_QWEN3TTS_MODEL),
   /** Idioma de Qwen3-TTS en inglés ("spanish", "english"…) o "auto". */
@@ -53,6 +56,8 @@ export interface Qwen3ttsDeps {
   readonly launch?: LaunchQwen3ttsServer;
   readonly fetch?: typeof fetch;
   readonly fileExists?: (path: string) => Promise<boolean>;
+  /** Devuelve la copia sin ruido del audio de referencia. */
+  readonly cleanVoice?: (audio: string) => Promise<string>;
   readonly synthesisTimeoutMs?: number;
 }
 
@@ -63,6 +68,7 @@ export interface Qwen3ttsDeps {
 export function qwen3ttsTts(config: Qwen3ttsConfig, deps: Qwen3ttsDeps = {}): TextToSpeech {
   const launch = deps.launch ?? launchQwen3ttsServer;
   const exists = deps.fileExists ?? fileExists;
+  const cleanVoice = deps.cleanVoice ?? cleanVoiceReference;
 
   return localServerTts({
     id: 'qwen3tts',
@@ -73,7 +79,8 @@ export function qwen3ttsTts(config: Qwen3ttsConfig, deps: Qwen3ttsDeps = {}): Te
         { audio: config.refAudio, audioEnv: 'QWEN3TTS_REF_AUDIO', text: config.refText, textEnv: 'QWEN3TTS_REF_TEXT' },
         exists,
       );
-      return launch(config);
+      const refAudio = config.cleanRefAudio ? await cleanVoice(config.refAudio) : config.refAudio;
+      return launch({ ...config, refAudio });
     },
     synthesisTimeoutMs: deps.synthesisTimeoutMs ?? QWEN3TTS_SYNTHESIS_TIMEOUT_MS,
     fetch: deps.fetch,
@@ -111,6 +118,7 @@ export const qwen3tts = defineProvider({
     python: readEnv(env, 'QWEN3TTS_PYTHON'),
     refAudio: readEnv(env, 'QWEN3TTS_REF_AUDIO'),
     refText: readEnv(env, 'QWEN3TTS_REF_TEXT'),
+    cleanRefAudio: readEnv(env, 'CLAUDOICE_CLEAN_REF_AUDIO'),
     model: readEnv(env, 'QWEN3TTS_MODEL'),
     language: readEnv(env, 'QWEN3TTS_LANGUAGE'),
     temperature: readEnv(env, 'QWEN3TTS_TEMPERATURE'),

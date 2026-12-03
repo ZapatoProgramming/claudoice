@@ -5,6 +5,7 @@ import { fileChildRegistry } from '../shared/child-registry.js';
 import type { LaunchLocalServerDeps, LocalServer } from '../shared/local-server.js';
 import { launchPythonTtsServer, localServerTts, requireVoiceReference } from '../shared/local-tts.js';
 import { DEFAULT_REF_AUDIO, DEFAULT_REF_TEXT, PROJECT_PYTHON, fileExists, scriptPath } from '../shared/paths.js';
+import { cleanVoiceReference } from '../shared/voice-cleanup.js';
 
 /** El .venv de los datos del usuario, donde se instala f5-tts. */
 export const DEFAULT_F5TTS_PYTHON = PROJECT_PYTHON;
@@ -29,6 +30,8 @@ export const f5ttsConfigSchema = z.object({
   refAudio: z.string().min(1).default(DEFAULT_F5TTS_REF_AUDIO),
   /** Archivo de texto con la transcripción exacta de `refAudio`. */
   refText: z.string().min(1).default(DEFAULT_F5TTS_REF_TEXT),
+  /** Quitar el ruido de fondo de `refAudio` antes de clonarla, para que no se clone con la voz. */
+  cleanRefAudio: z.stringbool({ error: 'CLAUDOICE_CLEAN_REF_AUDIO debe ser true o false' }).default(true),
   /** Arquitectura del checkpoint (un config de f5_tts/configs). F5-Spanish usa F5TTS_Base. */
   model: z.string().min(1).default('F5TTS_Base'),
   /** Ruta local o hf://usuario/repo/archivo. */
@@ -58,6 +61,8 @@ export interface F5ttsDeps {
   readonly launch?: LaunchF5ttsServer;
   readonly fetch?: typeof fetch;
   readonly fileExists?: (path: string) => Promise<boolean>;
+  /** Devuelve la copia sin ruido del audio de referencia. */
+  readonly cleanVoice?: (audio: string) => Promise<string>;
   readonly synthesisTimeoutMs?: number;
 }
 
@@ -68,6 +73,7 @@ export interface F5ttsDeps {
 export function f5ttsTts(config: F5ttsConfig, deps: F5ttsDeps = {}): TextToSpeech {
   const launch = deps.launch ?? launchF5ttsServer;
   const exists = deps.fileExists ?? fileExists;
+  const cleanVoice = deps.cleanVoice ?? cleanVoiceReference;
 
   return localServerTts({
     id: 'f5tts',
@@ -78,7 +84,8 @@ export function f5ttsTts(config: F5ttsConfig, deps: F5ttsDeps = {}): TextToSpeec
         { audio: config.refAudio, audioEnv: 'F5TTS_REF_AUDIO', text: config.refText, textEnv: 'F5TTS_REF_TEXT' },
         exists,
       );
-      return launch(config);
+      const refAudio = config.cleanRefAudio ? await cleanVoice(config.refAudio) : config.refAudio;
+      return launch({ ...config, refAudio });
     },
     synthesisTimeoutMs: deps.synthesisTimeoutMs ?? F5TTS_SYNTHESIS_TIMEOUT_MS,
     fetch: deps.fetch,
@@ -118,6 +125,7 @@ export const f5tts = defineProvider({
     python: readEnv(env, 'F5TTS_PYTHON'),
     refAudio: readEnv(env, 'F5TTS_REF_AUDIO'),
     refText: readEnv(env, 'F5TTS_REF_TEXT'),
+    cleanRefAudio: readEnv(env, 'CLAUDOICE_CLEAN_REF_AUDIO'),
     model: readEnv(env, 'F5TTS_MODEL'),
     checkpoint: readEnv(env, 'F5TTS_CHECKPOINT'),
     vocab: readEnv(env, 'F5TTS_VOCAB'),

@@ -22,6 +22,7 @@ const config: Qwen3ttsConfig = {
   python: '/venv/bin/python',
   refAudio: '/voces/ref.wav',
   refText: '/voces/ref.txt',
+  cleanRefAudio: false,
   model: 'mlx-community/Qwen3-TTS-12Hz-0.6B-Base-bf16',
   language: 'spanish',
   temperature: 0.7,
@@ -46,11 +47,16 @@ function fakeFetch(reply: () => Response = () => new Response(wav, { headers: { 
   return { fetch: doFetch as unknown as typeof fetch, requests };
 }
 
-function setup({ reply, fileExists = allFilesExist }: { reply?: () => Response; fileExists?: (path: string) => Promise<boolean> } = {}) {
+function setup({
+  reply,
+  fileExists = allFilesExist,
+  cleanRefAudio = false,
+}: { reply?: () => Response; fileExists?: (path: string) => Promise<boolean>; cleanRefAudio?: boolean } = {}) {
   const launch = fakeLaunch();
   const http = fakeFetch(reply);
-  const tts = qwen3ttsTts(config, { launch, fetch: http.fetch, fileExists });
-  return { tts, launch, requests: http.requests };
+  const cleanVoice = vi.fn(async (audio: string) => `/cache/limpia-de-${audio.split('/').at(-1)}`);
+  const tts = qwen3ttsTts({ ...config, cleanRefAudio }, { launch, fetch: http.fetch, fileExists, cleanVoice });
+  return { tts, launch, cleanVoice, requests: http.requests };
 }
 
 describe('qwen3ttsTts', () => {
@@ -76,6 +82,24 @@ describe('qwen3ttsTts', () => {
     await tts.synthesize('dos');
 
     expect(launch).toHaveBeenCalledTimes(1);
+  });
+
+  it('clona la copia sin ruido del audio de referencia', async () => {
+    const { tts, launch, cleanVoice } = setup({ cleanRefAudio: true });
+
+    await tts.warmUp!();
+
+    expect(cleanVoice).toHaveBeenCalledWith('/voces/ref.wav');
+    expect(launch).toHaveBeenCalledWith(expect.objectContaining({ refAudio: '/cache/limpia-de-ref.wav' }));
+  });
+
+  it('con CLAUDOICE_CLEAN_REF_AUDIO=false clona el audio tal cual', async () => {
+    const { tts, launch, cleanVoice } = setup({ cleanRefAudio: false });
+
+    await tts.warmUp!();
+
+    expect(cleanVoice).not.toHaveBeenCalled();
+    expect(launch).toHaveBeenCalledWith(expect.objectContaining({ refAudio: '/voces/ref.wav' }));
   });
 
   it('sin audio de referencia, falla con CONFIG_INVALID sin cargar el modelo y pide una voz propia', async () => {
@@ -183,6 +207,7 @@ describe('qwen3ttsConfigSchema', () => {
       python: DEFAULT_QWEN3TTS_PYTHON,
       refAudio: DEFAULT_QWEN3TTS_REF_AUDIO,
       refText: DEFAULT_QWEN3TTS_REF_TEXT,
+      cleanRefAudio: true,
       model: DEFAULT_QWEN3TTS_MODEL,
       language: 'spanish',
       temperature: 0.9,
@@ -201,12 +226,20 @@ describe('qwen3ttsConfigSchema', () => {
     expect(qwen3ttsConfigSchema.safeParse({ temperature: '3' }).success).toBe(false);
   });
 
+  it('lee CLAUDOICE_CLEAN_REF_AUDIO como sí o no', () => {
+    expect(qwen3ttsConfigSchema.parse({ cleanRefAudio: 'false' }).cleanRefAudio).toBe(false);
+    expect(qwen3ttsConfigSchema.parse({ cleanRefAudio: 'true' }).cleanRefAudio).toBe(true);
+    const invalid = qwen3ttsConfigSchema.safeParse({ cleanRefAudio: 'quizá' });
+    expect(invalid.error?.issues[0]?.message).toBe('CLAUDOICE_CLEAN_REF_AUDIO debe ser true o false');
+  });
+
   it('lee la configuración de las variables QWEN3TTS_*', () => {
     expect(
       qwen3tts.fromEnv({
         QWEN3TTS_PYTHON: '/otro/python',
         QWEN3TTS_REF_AUDIO: '/voz.wav',
         QWEN3TTS_REF_TEXT: '/voz.txt',
+        CLAUDOICE_CLEAN_REF_AUDIO: 'false',
         QWEN3TTS_MODEL: 'mlx-community/Qwen3-TTS-12Hz-1.7B-Base-bf16',
         QWEN3TTS_LANGUAGE: 'auto',
         QWEN3TTS_TEMPERATURE: '0.6',
@@ -215,6 +248,7 @@ describe('qwen3ttsConfigSchema', () => {
       python: '/otro/python',
       refAudio: '/voz.wav',
       refText: '/voz.txt',
+      cleanRefAudio: 'false',
       model: 'mlx-community/Qwen3-TTS-12Hz-1.7B-Base-bf16',
       language: 'auto',
       temperature: '0.6',

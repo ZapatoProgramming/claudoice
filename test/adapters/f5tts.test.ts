@@ -21,6 +21,7 @@ const config: F5ttsConfig = {
   python: '/venv/bin/python',
   refAudio: '/voces/ref.wav',
   refText: '/voces/ref.txt',
+  cleanRefAudio: false,
   model: 'F5TTS_Base',
   checkpoint: 'hf://org/repo/model.safetensors',
   vocab: 'hf://org/repo/vocab.txt',
@@ -49,11 +50,16 @@ function fakeFetch(reply: () => Response = () => new Response(wav, { headers: { 
   return { fetch: doFetch as unknown as typeof fetch, requests };
 }
 
-function setup({ reply, fileExists = allFilesExist }: { reply?: () => Response; fileExists?: (path: string) => Promise<boolean> } = {}) {
+function setup({
+  reply,
+  fileExists = allFilesExist,
+  cleanRefAudio = false,
+}: { reply?: () => Response; fileExists?: (path: string) => Promise<boolean>; cleanRefAudio?: boolean } = {}) {
   const launch = fakeLaunch();
   const http = fakeFetch(reply);
-  const tts = f5ttsTts(config, { launch, fetch: http.fetch, fileExists });
-  return { tts, launch, requests: http.requests };
+  const cleanVoice = vi.fn(async (audio: string) => `/cache/limpia-de-${audio.split('/').at(-1)}`);
+  const tts = f5ttsTts({ ...config, cleanRefAudio }, { launch, fetch: http.fetch, fileExists, cleanVoice });
+  return { tts, launch, cleanVoice, requests: http.requests };
 }
 
 describe('f5ttsTts', () => {
@@ -79,6 +85,24 @@ describe('f5ttsTts', () => {
     await tts.synthesize('dos');
 
     expect(launch).toHaveBeenCalledTimes(1);
+  });
+
+  it('clona la copia sin ruido del audio de referencia', async () => {
+    const { tts, launch, cleanVoice } = setup({ cleanRefAudio: true });
+
+    await tts.warmUp!();
+
+    expect(cleanVoice).toHaveBeenCalledWith('/voces/ref.wav');
+    expect(launch).toHaveBeenCalledWith(expect.objectContaining({ refAudio: '/cache/limpia-de-ref.wav' }));
+  });
+
+  it('con CLAUDOICE_CLEAN_REF_AUDIO=false clona el audio tal cual', async () => {
+    const { tts, launch, cleanVoice } = setup({ cleanRefAudio: false });
+
+    await tts.warmUp!();
+
+    expect(cleanVoice).not.toHaveBeenCalled();
+    expect(launch).toHaveBeenCalledWith(expect.objectContaining({ refAudio: '/voces/ref.wav' }));
   });
 
   it('falla con CONFIG_INVALID sin arrancar nada si falta el audio de referencia', async () => {
@@ -187,6 +211,7 @@ describe('f5ttsConfigSchema', () => {
       python: DEFAULT_F5TTS_PYTHON,
       refAudio: DEFAULT_F5TTS_REF_AUDIO,
       refText: DEFAULT_F5TTS_REF_TEXT,
+      cleanRefAudio: true,
       model: 'F5TTS_Base',
       checkpoint: DEFAULT_F5TTS_CHECKPOINT,
       vocab: DEFAULT_F5TTS_VOCAB,

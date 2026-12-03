@@ -244,6 +244,7 @@ Clona la voz de un audio de referencia (por defecto `src/voices_references/ref_5
 
 ```
 warmUp / primera frase ─► ¿existen el audio y la transcripción de referencia? (CONFIG_INVALID si no)
+                           ├─► ffmpeg highpass + arnndn (RNNoise) → ~/.cache/claudoice/voices/<hash>.wav (si no existe ya)
                            └─► .venv/bin/python scripts/f5tts-server.py --port <libre> --ref-audio … --ref-text … --checkpoint … --seed …
                                 └─ carga modelo y vocoder, prepara la referencia con una frase de prueba y abre el puerto
 synthesize ─► POST /synthesize  {"text": "…"}  → audio/wav PCM16 mono 24 kHz
@@ -251,6 +252,7 @@ synthesize ─► POST /synthesize  {"text": "…"}  → audio/wav PCM16 mono 24
 
 - **Semilla fija** (`F5TTS_SEED`): sin ella, cada frase sonaría con un timbre ligeramente distinto.
 - **Transcripción obligatoria**: sin ella F5-TTS transcribiría la referencia con Whisper en cada arranque.
+- **Referencia sin ruido** (`adapters/shared/voice-cleanup.ts`, también para Qwen3-TTS): el modelo clona el ruido de fondo junto con la voz, así que se le pasa una copia limpiada con un paso alto a 60 Hz y RNNoise (`scripts/rnnoise-sh.rnnn`). La copia se nombra por el hash del original y del filtro: se reutiliza entre arranques y se rehace si cualquiera cambia. `CLAUDOICE_CLEAN_REF_AUDIO=false` la desactiva.
 - **Tiempos más holgados** que Kokoro: 5 min de arranque (la primera vez descarga ~1,4 GB) y 120 s por frase.
 
 ## Registro de proveedores (`src/adapters/registry.ts`)

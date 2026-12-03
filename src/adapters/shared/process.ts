@@ -5,6 +5,8 @@ export interface RunOptions {
   readonly signal?: AbortSignal;
   /** Se escribe en stdin y se cierra. Sin valor, stdin se ignora. */
   readonly input?: string | Uint8Array;
+  /** Carpeta de trabajo del proceso. Por defecto, la del servidor. */
+  readonly cwd?: string;
 }
 
 export interface RunResult {
@@ -46,7 +48,7 @@ export function processIsAlive(pid: number): boolean {
  * Ejecuta un proceso capturando stdout/stderr. Nunca hereda stdio:
  * el stdout del servidor pertenece al protocolo MCP.
  */
-export const runProcess: RunProcess = (command, args, { signal, input } = {}) =>
+export const runProcess: RunProcess = (command, args, { signal, input, cwd } = {}) =>
   new Promise<RunResult>((resolve, reject) => {
     if (signal?.aborted) {
       reject(abortedError(signal.reason));
@@ -54,6 +56,7 @@ export const runProcess: RunProcess = (command, args, { signal, input } = {}) =>
     }
 
     const child = spawn(command, args, {
+      cwd,
       stdio: [input === undefined ? 'ignore' : 'pipe', 'pipe', 'pipe'],
     });
     const stdout: Buffer[] = [];
