@@ -196,7 +196,12 @@ if(!Array.isArray(r))throw Error(`ajv implementation error`);let a=n.name(`valid
 `)}function dHe(e=SZ,t=``){let n=`**${e.assistantLabel}:**`,r=e.narratesSteps?`
 ## Narración de los pasos
 
-Mientras la voz esté activa, el plugin dice en voz alta la descripción de cada comando y de cada agente que lances. Escríbela en español, en una frase corta que se pueda oír y que nombre el objetivo: "Mido cuánto tarda Whisper", no "Run stt_time.py" ni una ruta. Si llega otra cosa que decir, el paso viejo se descarta solo.
+Mientras la voz esté activa, el plugin dice en voz alta la descripción de cada comando y de cada agente que lances. Escríbela en español con el mismo tono que los **Avisos de trabajo largo**: una frase natural de menos de 120 caracteres, como se la contarías al usuario en persona, que nombre el objetivo y no el comando.
+
+- Bien: "Ahora voy a medir cuánto tarda Whisper." · "Voy a abrir la página y después seguiré con las pruebas del formulario." · "Ya compila; ahora voy a pasar los tests."
+- Mal: "Mido cuánto tarda Whisper." · "Abro la página y ejecuto las pruebas." · "Run stt_time.py" · una ruta o un nombre de archivo.
+
+Si llega otra cosa que decir, el paso viejo se descarta solo.
 `:``,i=e.transcriptDisplay===`host`?`No lo repitas por texto: el plugin ya lo muestra en la terminal.`:`Muéstralo por texto como **Tú:** <text>; el host no tiene un hook que lo muestre.`,a=e.transcriptDisplay===`host`?`La respuesta del usuario la muestra el plugin en la terminal.`:"Cuando el resultado incluya `text`, muestra lo que dijo el usuario como **Tú:** <text>.",o=e.converseCommand?`Escriba ${e.converseCommand} para retomarla.`:`Vuelva a iniciar el prompt converse de Claudoice para retomarla.`,s=uHe.map(t=>`- \`${t}\` → \`${e.toolPrefix}${t}\``).join(`
 `);return`Entra en modo conversación por voz con el usuario y mantenlo hasta que pida salir.
 
@@ -288,9 +293,10 @@ Si atender el mensaje exige un trabajo que tardará (explorar el código, buscar
 
 - Escribe \`${n} <aviso>\` y llama a \`speak\` con ese aviso y \`listenAfter: false\`. Después haz el trabajo y sigue en el paso 3 del **Bucle** o en el paso 2 del **Bucle por escrito**. El aviso ya no te detiene: sigue trabajando en cuanto llames a \`speak\`.
 - **Una frase que nombra el objetivo, no los pasos**: di qué vas a averiguar o conseguir, al nivel en que lo pensaría el usuario.
-  - Bien: "Voy a revisar cómo funciona la autenticación del sistema." · "Deme un momento: analizo por qué falla la compilación."
+  - Bien: "Voy a revisar cómo funciona la autenticación del sistema." · "Deme un momento, voy a analizar por qué falla la compilación."
   - Mal: "Voy a leer auth.ts." · "Ahora busco en la carpeta src." · un aviso por cada archivo, carpeta, búsqueda o herramienta.
-- **Un solo aviso por tarea**, aunque suponga decenas de lecturas. Solo si el trabajo cambia de objetivo por lo que descubres, un segundo aviso igual de breve ("El problema no está en la autenticación; reviso ahora la gestión de sesiones.").
+- **Como lo diría una persona**: cuenta lo que vas a hacer, no lo telegrafíes en presente. Usa "voy a…", "ahora voy a…", "después seguiré con…" y enlaza con lo anterior cuando sigas ("ya tengo los datos; ahora voy a compararlos"), no "Analizo…" ni "Abro la página y ejecuto…". Varía el arranque para no empezar siempre igual.
+- **Un solo aviso por tarea**, aunque suponga decenas de lecturas. Solo si el trabajo cambia de objetivo por lo que descubres, un segundo aviso igual de breve ("El problema no está en la autenticación; ahora voy a revisar la gestión de sesiones.").
 - Si la respuesta es rápida (una lectura, una búsqueda puntual o la sabes ya), no avises: responde directamente.
 ${r}
 ## Preguntas al usuario

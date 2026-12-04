@@ -29,7 +29,8 @@ describe('conversación compartida entre agentes', () => {
     expect(command).toContain('devuelve al momento');
     expect(command).not.toContain('Al terminar de hablar, `speak` ya deja el micrófono escuchando');
     expect(command).toContain('## Narración de los pasos');
-    expect(command).toContain('"Mido cuánto tarda Whisper"');
+    expect(command).toContain('"Ahora voy a medir cuánto tarda Whisper."');
+    expect(command).toContain('**Como lo diría una persona**');
     expect(createConversationPrompt(opencodeAgent)).not.toContain('## Narración de los pasos');
     expect(createConversationPrompt(opencodeAgent)).toContain('devuelve al momento');
   });

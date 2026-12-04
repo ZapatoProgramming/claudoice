@@ -1,6 +1,6 @@
 {
   "name": "claudoice",
-  "version": "0.8.1",
+  "version": "0.8.2",
   "description": "Voz para agentes de programación mediante MCP: STT, TTS e integración con el agente intercambiables.",
   "type": "module",
   "types": "./dist/index.d.ts",
